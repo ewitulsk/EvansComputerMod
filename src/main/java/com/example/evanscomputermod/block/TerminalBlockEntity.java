@@ -143,6 +143,54 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     // Whether the computer was running before chunk unload / server stop
     // Used to auto-start on chunk reload
     private boolean wasRunning = false;
+    private String diskImage = "";
+    private int imageVersion = 1;
+    private String imageBinding = "";
+    private String startupCommand = "";
+    private boolean diskRestored = false;
+    private boolean writingUpdateTag = false;
+
+    // A location binding distinguishes chunk reloads from copies, including unloaded originals.
+    // Live Sable moves bypass restoration through adoptComputer.
+    private String currentImageBinding() {
+        String key = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .toAbsolutePath().normalize() + "|" + level.dimension().toString() + "|" + worldPosition.asLong();
+        return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
+
+    private void restorePortableDisk() {
+        if (diskRestored || level == null || level.isClientSide() || computer != null) return;
+        if (imageVersion != 1) throw new IllegalStateException("Unsupported computer image version " + imageVersion);
+        if (!diskImage.isEmpty()) {
+            try {
+                // Decode before assigning an identity or touching any existing disk.
+                com.example.evanscomputermod.computer.PortableDiskImage.decode(diskImage);
+                if (!currentImageBinding().equals(imageBinding)) computerId = UUID.randomUUID();
+                com.example.evanscomputermod.computer.PortableDiskImage.restore(
+                        java.nio.file.Path.of("computer-data", computerId.toString()), diskImage);
+            } catch (java.io.IOException ex) {
+                throw new IllegalStateException("Cannot restore portable computer disk", ex);
+            }
+        }
+        imageBinding = currentImageBinding();
+        diskRestored = true;
+        setChanged();
+    }
+
+    private void capturePortableDisk() {
+        if (writingUpdateTag || level == null || level.isClientSide()) return;
+        // Never overwrite an un-restored authored image with an empty host cache.
+        if (!diskRestored && !diskImage.isEmpty()) return;
+        try {
+            diskImage = com.example.evanscomputermod.computer.PortableDiskImage.capture(
+                    java.nio.file.Path.of("computer-data", computerId.toString()));
+            imageVersion = 1;
+            imageBinding = currentImageBinding();
+        } catch (java.io.IOException ex) {
+            // Failing loudly avoids exporting a stale disk as if it were current.
+            throw new IllegalStateException("Cannot capture portable computer disk", ex);
+        }
+    }
 
     // Async loading state
     private volatile boolean wasmLoading = false;
@@ -755,6 +803,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             return;
         }
 
+        restorePortableDisk();
         wasmLoading = true;
         EvansComputerMod.LOGGER.info("Loading terminal...");
 
@@ -829,6 +878,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
 
             computer.startWorkerThread();
             rescanScreenCluster();
+            if (!startupCommand.isBlank()) computer.sendInput(startupCommand + "\n");
         } catch (WasmManager.WasmExecutionException e) {
             EvansComputerMod.LOGGER.error("Failed to execute WASM main", e);
         }
@@ -947,6 +997,8 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             computer.close();
         }
 
+        this.diskRestored = true;
+        this.imageBinding = currentImageBinding();
         this.computer = bundle.computer;
         this.computer.setHost(this);
         this.wasmInitialized = bundle.wasmInitialized;
@@ -1153,11 +1205,18 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             clientHasKeyframe = false;
             com.example.evanscomputermod.client.ClientPacketHandler.requestKeyframe(worldPosition);
         }
-        if (level != null && !level.isClientSide() && wasRunning) {
+        if (level != null && !level.isClientSide()) {
             level.getServer().execute(() -> {
                 if (!isRemoved() && !wasmInitialized && !wasmLoading) {
-                    EvansComputerMod.LOGGER.info("Auto-starting computer {} after chunk load", computerId);
-                    initializeWasm();
+                    try {
+                        restorePortableDisk();
+                        if (wasRunning) {
+                            EvansComputerMod.LOGGER.info("Auto-starting computer {} after chunk load", computerId);
+                            initializeWasm();
+                        }
+                    } catch (IllegalStateException ex) {
+                        EvansComputerMod.LOGGER.error("Portable image rejected at {}", worldPosition, ex);
+                    }
                 }
             });
         }
@@ -1491,6 +1550,14 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     @Override
     protected void saveAdditional(ValueOutput output) {
         super.saveAdditional(output);
+        capturePortableDisk();
+        if (!writingUpdateTag) {
+            output.putInt("imageVersion", imageVersion);
+            output.store("diskImage", com.mojang.serialization.Codec.BYTE_BUFFER,
+                    java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(diskImage)));
+            output.putString("imageBinding", imageBinding);
+            output.putString("startupCommand", startupCommand);
+        }
         output.store("computerId", UUIDUtil.CODEC, computerId);
 
         // Save framebuffer as Base64-encoded string
@@ -1504,12 +1571,22 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         InstalledModules modules = moduleBays.snapshot();
         if (!modules.isEmpty()) output.store("modules", InstalledModules.CODEC, modules);
 
-        output.putBoolean("wasRunning", wasmInitialized && computer != null && !computer.isFaulted());
+        output.putBoolean("wasRunning", (computer != null ? wasmInitialized && !computer.isFaulted() : wasRunning));
     }
 
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
+        imageVersion = input.getIntOr("imageVersion", 1);
+        diskImage = input.read("diskImage", com.mojang.serialization.Codec.BYTE_BUFFER)
+                .map(buffer -> {
+                    byte[] bytes = new byte[buffer.remaining()];
+                    buffer.get(bytes);
+                    return java.util.Base64.getEncoder().encodeToString(bytes);
+                }).orElseGet(() -> input.getStringOr("diskImage", ""));
+        imageBinding = input.getStringOr("imageBinding", "");
+        startupCommand = input.getStringOr("startupCommand", "");
+        diskRestored = false;
         input.read("computerId", UUIDUtil.CODEC).ifPresent(id -> computerId = id);
 
         // Load framebuffer from Base64-encoded string
@@ -1531,6 +1608,13 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     /*@Override
     protected void saveAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.saveAdditional(tag, registries);
+        capturePortableDisk();
+        if (!writingUpdateTag) {
+            tag.putInt("imageVersion", imageVersion);
+            tag.putByteArray("diskImage", java.util.Base64.getDecoder().decode(diskImage));
+            tag.putString("imageBinding", imageBinding);
+            tag.putString("startupCommand", startupCommand);
+        }
         UUIDUtil.CODEC.encodeStart(net.minecraft.nbt.NbtOps.INSTANCE, computerId)
                 .result().ifPresent(t -> tag.put("computerId", t));
 
@@ -1547,12 +1631,18 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
                     .result().ifPresent(t -> tag.put("modules", t));
         }
 
-        tag.putBoolean("wasRunning", wasmInitialized && computer != null && !computer.isFaulted());
+        tag.putBoolean("wasRunning", (computer != null ? wasmInitialized && !computer.isFaulted() : wasRunning));
     }
 
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        imageVersion = tag.contains("imageVersion") ? tag.getInt("imageVersion") : 1;
+        diskImage = tag.contains("diskImage", 7)
+                ? java.util.Base64.getEncoder().encodeToString(tag.getByteArray("diskImage")) : tag.getString("diskImage");
+        imageBinding = tag.getString("imageBinding");
+        startupCommand = tag.getString("startupCommand");
+        diskRestored = false;
         if (tag.contains("computerId")) {
             UUIDUtil.CODEC.parse(net.minecraft.nbt.NbtOps.INSTANCE, tag.get("computerId"))
                     .result().ifPresent(id -> computerId = id);
@@ -1604,9 +1694,14 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
      */
     @Override
     public CompoundTag getUpdateTag(HolderLookup.Provider registries) {
-        CompoundTag tag = saveWithoutMetadata(registries);
-        tag.remove("framebuffer");
-        return tag;
+        writingUpdateTag = true;
+        try {
+            CompoundTag tag = saveWithoutMetadata(registries);
+            tag.remove("framebuffer");
+            return tag;
+        } finally {
+            writingUpdateTag = false;
+        }
     }
 
     /** Client side: whether a keyframe has arrived since this block entity loaded (deltas need one as their base). */

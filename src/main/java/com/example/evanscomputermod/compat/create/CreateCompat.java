@@ -81,6 +81,23 @@ public final class CreateCompat {
 
     private static void onCommonSetup(FMLCommonSetupEvent event) {
         PeripheralTypes.register(RedstoneLinkPeripheral.TYPE, "Create Redstone Link (64 channels)", RedstoneLinkPeripheral.class);
+        event.enqueueWork(() -> {
+            com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry.REGISTRY.register(
+                    com.example.evanscomputermod.block.ModBlockEntities.TERMINAL_BLOCK_ENTITY.get(),
+                    (be, tag, registries) -> {
+                        var full = be.saveWithFullMetadata(registries);
+                        // Module inventory is deliberately excluded until cannon item accounting exists.
+                        for (String key : java.util.List.of("imageVersion", "diskImage", "startupCommand",
+                                "wasRunning", "wasmModule", "wasmFunction", "characterMode", "framebuffer", "redstoneOutput")) {
+                            if (full.contains(key)) tag.put(key, full.get(key).copy());
+                        }
+                    });
+            com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry.REGISTRY.register(
+                    REDSTONE_LINK_INTERFACE_BE.get(), (be, tag, registries) -> {
+                        var full = be.saveWithFullMetadata(registries);
+                        if (full.contains("link")) tag.put("link", full.get("link").copy());
+                    });
+        });
     }
 }
 //?}
