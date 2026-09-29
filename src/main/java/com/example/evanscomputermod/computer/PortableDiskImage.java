@@ -16,18 +16,21 @@ public final class PortableDiskImage {
         var bytes = new ByteArrayOutputStream();
         long total = 0;
         int count = 0;
+        var folded = new HashSet<String>();
         try (var zip = new ZipOutputStream(bytes)) {
             if (Files.exists(root)) {
                 try (var paths = Files.walk(root)) {
                     for (Path path : paths.sorted().toList()) {
                         if (path.equals(root)) continue;
                         if (Files.isSymbolicLink(path)) throw new IOException("Disk contains a symbolic link");
+                        if (!folded.add(root.relativize(path).toString().replace('\\', '/').toLowerCase(Locale.ROOT)))
+                            throw new IOException("Case-colliding disk paths");
                         if (Files.isDirectory(path)) {
                             if (++count > MAX_FILES) throw new IOException("Too many disk entries");
                             String name = root.relativize(path).toString().replace('\\', '/');
                             validateName(name);
                             var entry = new ZipEntry(name + "/");
-                            entry.setTime(0);
+                            setMetadata(entry, path);
                             zip.putNextEntry(entry);
                             zip.closeEntry();
                             continue;
@@ -43,7 +46,7 @@ public final class PortableDiskImage {
                         String name = root.relativize(path).toString().replace('\\', '/');
                         validateName(name);
                         var entry = new ZipEntry(name);
-                        entry.setTime(0);
+                        setMetadata(entry, path);
                         zip.putNextEntry(entry);
                         zip.write(data);
                         zip.closeEntry();
@@ -56,7 +59,9 @@ public final class PortableDiskImage {
         return Base64.getEncoder().encodeToString(bytes.toByteArray());
     }
 
-    public static Map<String, byte[]> decode(String encoded) throws IOException {
+    private record Decoded(Map<String, byte[]> files, Map<String, java.nio.file.attribute.FileTime> times, Map<String, Integer> modes) {}
+    public static Map<String, byte[]> decode(String encoded) throws IOException { return readImage(encoded).files(); }
+    private static Decoded readImage(String encoded) throws IOException {
         if (encoded.length() > ((MAX_ARCHIVE + 2) / 3) * 4) throw new IOException("Disk archive too large");
         byte[] bytes;
         try { bytes = Base64.getDecoder().decode(encoded); }
@@ -65,13 +70,33 @@ public final class PortableDiskImage {
         if (bytes.length < 22 || bytes[0] != 'P' || bytes[1] != 'K') throw new IOException("Invalid ZIP image");
         int expectedEntries = zipEntryCount(bytes);
         var files = new LinkedHashMap<String, byte[]>();
+        var times = new LinkedHashMap<String, java.nio.file.attribute.FileTime>();
+        var modes = new HashMap<String, Integer>();
+        var folded = new HashSet<String>();
         int total = 0;
+        var spelling = new HashMap<String, String>();
         try (var zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
                 if (entry.isDirectory()) name = name.substring(0, name.length() - 1);
                 validateName(name);
+                // ZIP authors may omit directory entries. Detect aliases in implicit parents too.
+                String prefix = "";
+                for (String part : name.split("/")) {
+                    prefix = prefix.isEmpty() ? part : prefix + "/" + part;
+                    String previous = spelling.putIfAbsent(prefix.toLowerCase(Locale.ROOT), prefix);
+                    if (previous != null && !previous.equals(prefix)) throw new IOException("Case-colliding disk paths");
+                }
+                if (!folded.add(name.toLowerCase(Locale.ROOT))) throw new IOException("Case-colliding disk paths");
+                if (entry.getLastModifiedTime() != null) times.put(name, entry.getLastModifiedTime());
+                byte[] extra = entry.getExtra();
+                if (extra != null) for (int i = 0; i + 4 <= extra.length;) {
+                    int id = u16(extra, i), len = u16(extra, i + 2); i += 4;
+                    if (i + len > extra.length) throw new IOException("Invalid ZIP metadata");
+                    if (id == 0xec01 && len == 2) modes.put(name, u16(extra, i));
+                    i += len;
+                }
                 if (files.size() >= MAX_FILES || files.containsKey(name)) throw new IOException("Invalid disk file table");
                 if (entry.isDirectory()) {
                     files.put(name, null);
@@ -85,7 +110,17 @@ public final class PortableDiskImage {
             }
         }
         if (files.size() != expectedEntries) throw new IOException("Truncated ZIP file table");
-        return files;
+        return new Decoded(files, times, modes);
+    }
+
+    private static void setMetadata(ZipEntry entry, Path path) throws IOException {
+        entry.setLastModifiedTime(Files.getLastModifiedTime(path));
+        try {
+            var permissions = Files.getPosixFilePermissions(path);
+            int mask = 0;
+            for (var permission : permissions) mask |= 1 << permission.ordinal();
+            entry.setExtra(new byte[] {1, (byte)0xec, 2, 0, (byte)mask, (byte)(mask >>> 8)});
+        } catch (UnsupportedOperationException ignored) { }
     }
 
     private static int zipEntryCount(byte[] bytes) throws IOException {
@@ -107,18 +142,22 @@ public final class PortableDiskImage {
         return (bytes[offset] & 255) | ((bytes[offset + 1] & 255) << 8);
     }
 
+    public static void validatePath(String name) throws IOException { validateName(name); }
+
     private static void validateName(String name) throws IOException {
         if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":"))
             throw new IOException("Invalid disk path");
         for (String part : name.split("/", -1)) {
-            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.endsWith(".") || part.endsWith(" "))
+            if (part.isEmpty() || part.equals(".") || part.equals("..") || part.endsWith(".") || part.endsWith(" ") || part.chars().anyMatch(c -> c < 32 || "<>\"|?*".indexOf(c) >= 0)
+                    || part.matches("(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])(\\..*)?"))
                 throw new IOException("Invalid disk path");
         }
     }
 
     /** Validate completely before touching the old disk. The image replaces the cache, including deletions. */
     public static void restore(Path root, String encoded) throws IOException {
-        Map<String, byte[]> files = decode(encoded);
+        Decoded image = readImage(encoded);
+        Map<String, byte[]> files = image.files();
         root = root.toAbsolutePath().normalize();
         Files.createDirectories(root.getParent());
         if (Files.isSymbolicLink(root)) throw new IOException("Disk root is a symbolic link");
@@ -136,6 +175,15 @@ public final class PortableDiskImage {
                 Files.createDirectories(target.getParent());
                 Files.write(target, file.getValue());
             }
+            for (var file : image.modes().entrySet()) {
+                var permissions = java.util.EnumSet.noneOf(java.nio.file.attribute.PosixFilePermission.class);
+                for (var permission : java.nio.file.attribute.PosixFilePermission.values())
+                    if ((file.getValue() & (1 << permission.ordinal())) != 0) permissions.add(permission);
+                try { Files.setPosixFilePermissions(staging.resolve(file.getKey()), permissions); }
+                catch (UnsupportedOperationException ignored) { }
+            }
+            for (var time : image.times().entrySet().stream().sorted(Map.Entry.<String, java.nio.file.attribute.FileTime>comparingByKey().reversed()).toList())
+                Files.setLastModifiedTime(staging.resolve(time.getKey()), time.getValue());
             if (Files.exists(root)) { Files.move(root, backup); moved = true; }
             try { Files.move(staging, root); }
             catch (IOException ex) {

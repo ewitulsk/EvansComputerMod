@@ -1834,6 +1834,7 @@ dependencies = [
  "ecm-host-abi",
  "getrandom 0.2.17",
  "rustpython-vm",
+ "serde_json",
 ]
 
 [[package]]
@@ -2328,6 +2329,7 @@ dependencies = [
  "rustpython-sre_engine",
  "rustyline",
  "schannel",
+ "serde",
  "static_assertions",
  "strum",
  "strum_macros",
@@ -2704,6 +2706,8 @@ dependencies = [
  "ecm-host-abi",
  "ecm-net",
  "getrandom 0.2.17",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

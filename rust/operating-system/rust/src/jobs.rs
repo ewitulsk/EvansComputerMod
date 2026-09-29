@@ -11,11 +11,21 @@ use crate::hal::{self, proc::Wait};
 /// starve the rest of the kernel.
 const OUTPUT_BUDGET: usize = 64 * 1024;
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct ResumeJob {
+    pub command: String,
+    pub cwd: String,
+    pub environment: std::collections::BTreeMap<String, String>,
+    pub background: bool,
+}
+
 pub struct Job {
     pub id: usize,
     pub pids: Vec<i32>,
     exit_codes: Vec<Option<i32>>,
     pub command: String,
+    pub cwd: String,
+    pub environment: std::collections::BTreeMap<String, String>,
 }
 
 impl Job {
@@ -48,6 +58,18 @@ impl Jobs {
         Self { fg: None, bg: Vec::new(), next_id: 1, notices: Vec::new() }
     }
 
+    pub fn configure_latest(&mut self, cwd: &str, environment: &std::collections::BTreeMap<String, String>) {
+        let latest = self.next_id - 1;
+        for job in self.fg.iter_mut().chain(self.bg.iter_mut()) {
+            if job.id == latest { job.cwd = cwd.to_string(); job.environment = environment.clone(); }
+        }
+    }
+
+    pub fn resume_jobs(&self) -> Vec<ResumeJob> {
+        self.bg.iter().map(|j| (j, true)).chain(self.fg.iter().map(|j| (j, false)))
+            .map(|(j, background)| ResumeJob { command: j.command.clone(), cwd: j.cwd.clone(), environment: j.environment.clone(), background }).collect()
+    }
+
     pub fn has_foreground(&self) -> bool {
         self.fg.is_some()
     }
@@ -60,7 +82,7 @@ impl Jobs {
         let id = self.next_id;
         self.next_id += 1;
         let exit_codes = vec![None; pids.len()];
-        Job { id, pids, exit_codes, command }
+        Job { id, pids, exit_codes, command, cwd: String::new(), environment: Default::default() }
     }
 
     pub fn start_foreground(&mut self, pids: Vec<i32>, command: String) {

@@ -47,6 +47,7 @@ public final class PeripheralHub {
         BlockPos pos();
 
         Direction facing();
+        default boolean mirrored() { return false; }
 
         UUID computerId();
 
@@ -113,7 +114,9 @@ public final class PeripheralHub {
             BlockPos neighbor = pos.relative(dir);
             if (!level.isLoaded(neighbor)) continue;
             IPeripheral p = level.getCapability(PeripheralCapability.PERIPHERAL, neighbor, dir.getOpposite());
-            if (p != null) sides.put(sideName(facing, dir), p);
+            String name = sideName(facing, dir);
+            if (owner.mirrored()) { if (name.equals("left")) name = "right"; else if (name.equals("right")) name = "left"; }
+            if (p != null) sides.put(name, p);
         }
         apply();
     }

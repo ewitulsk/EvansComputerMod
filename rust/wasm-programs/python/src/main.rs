@@ -54,6 +54,25 @@ const PYTHON_BOOTSTRAP: &str = include_str!("python_bootstrap.py");
 #[pymodule]
 mod shell_module {
     use super::*;
+    #[pyfunction]
+    fn getenv(name: PyStrRef) -> String { std::env::var(name.as_str()).unwrap_or_default() }
+    #[pyfunction]
+    fn monotonic() -> f64 {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    }
+    #[pyfunction]
+    fn json_dumps(value: rustpython_vm::PyObjectRef, vm: &VirtualMachine) -> rustpython_vm::PyResult<String> {
+        serde_json::to_string(&rustpython_vm::py_serde::PyObjectSerializer::new(vm, &value))
+            .map_err(|error| vm.new_value_error(error.to_string()))
+    }
+    #[pyfunction]
+    fn json_loads(text: PyStrRef, vm: &VirtualMachine) -> rustpython_vm::PyResult<rustpython_vm::PyObjectRef> {
+        let mut decoder = serde_json::Deserializer::from_str(text.as_str());
+        let value = rustpython_vm::py_serde::deserialize(vm, &mut decoder).map_err(|e| vm.new_value_error(e.to_string()))?;
+        decoder.end().map_err(|e| vm.new_value_error(e.to_string()))?;
+        Ok(value)
+    }
 
     /// Write text (no newline).
     #[pyfunction]
@@ -106,7 +125,7 @@ mod shell_module {
     /// Write content to a file.
     #[pyfunction]
     fn write_file(path: PyStrRef, content: PyStrRef) -> bool {
-        ecm_host_abi::fs::write_file(path.as_str(), content.as_str()) == 0
+        ecm_host_abi::fs::write_file(path.as_str(), content.as_str()) >= 0
     }
 
     /// Check if a file exists.

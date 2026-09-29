@@ -23,6 +23,8 @@ public class ComputerRegistry {
         activeComputers.remove(computerId);
     }
 
+    public static void unregister(UUID computerId, IComputerHost expected) { activeComputers.remove(computerId, expected); }
+
     @Nullable
     public static IComputerHost get(UUID computerId) {
         return activeComputers.get(computerId);

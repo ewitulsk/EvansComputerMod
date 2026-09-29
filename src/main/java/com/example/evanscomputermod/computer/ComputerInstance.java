@@ -100,6 +100,8 @@ public class ComputerInstance implements AutoCloseable {
 
     // Flag to indicate the WASM module has crashed and should not be used
     private volatile boolean faulted = false;
+    private volatile String portableFailure = "";
+    public String getPortableFailure() { return portableFailure; }
 
     // Flag to signal WASM execution should be interrupted (e.g., Ctrl+T or block break)
     private volatile boolean interrupted = false;
@@ -203,6 +205,7 @@ public class ComputerInstance implements AutoCloseable {
     // Network: MAC addresses derived from computerId (one per face: down=0, up=1, north=2, south=3, west=4, east=5)
     private byte[][] networkMacs;
 
+    public boolean isWorkerAlive() { return workerThread != null && workerThread.isAlive(); }
     public IComputerHost getHost() {
         return this.host;
     }
@@ -228,7 +231,7 @@ public class ComputerInstance implements AutoCloseable {
 
         // Set up computer storage directory
         UUID computerId = host.getComputerId();
-        this.computerStoragePath = Path.of(COMPUTER_DATA_FOLDER, computerId.toString());
+        this.computerStoragePath = host.getStoragePath().toAbsolutePath().normalize();
         try {
             Files.createDirectories(computerStoragePath);
             EvansComputerMod.LOGGER.info("Computer storage path: {}", computerStoragePath.toAbsolutePath());
@@ -554,6 +557,78 @@ public class ComputerInstance implements AutoCloseable {
      * requests. Kernel exports are only ever called from this thread, one at
      * a time, and no host function calls back into the kernel.
      */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Runnable> portableTasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    public String snapshotDisk() throws Exception {
+        var done = new java.util.concurrent.CompletableFuture<String>();
+        portableTasks.add(() -> {
+            try {
+                processManager.checkpoint();
+                var result = callKernel("snapshot_state");
+                if (result == null || result.length == 0 || result[0] != 1) throw new IOException("Kernel could not capture run manifest");
+                writeBinaryManifest();
+                done.complete(ComputerDisk.at(computerStoragePath).snapshot());
+            } catch (Throwable ex) { done.completeExceptionally(ex); }
+        });
+        wakeWorker();
+        return done.get(3, java.util.concurrent.TimeUnit.SECONDS);
+    }
+    private final java.util.Map<Path, String> binaryHashes = new java.util.HashMap<>();
+    private void writeBinaryManifest() throws Exception {
+        var manifest = new java.util.TreeMap<String, String>();
+        Path binaries = WasmManager.getWasmBinPath().toAbsolutePath().normalize();
+        var required = new java.util.ArrayList<>(processManager.activeBinaryPaths());
+        required.add(binaries.resolve("terminal_os.wasm"));
+        for (Path path : required) {
+            if (!path.startsWith(binaries)) continue; // User binaries are already carried in the image.
+            String hash = binaryHashes.get(path);
+            if (hash == null) {
+                hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(path)));
+                binaryHashes.put(path, hash);
+            }
+            manifest.put(path.getFileName().toString(), hash);
+        }
+        var disk = ComputerDisk.at(computerStoragePath);
+        disk.write(disk.resolve(".ecm/binaries.json"), new com.google.gson.Gson().toJson(manifest).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+    private boolean validateBinaryManifest() {
+        Path path = computerStoragePath.resolve(".ecm/binaries.json");
+        if (!Files.exists(path)) return true;
+        try {
+            var manifest = com.google.gson.JsonParser.parseString(Files.readString(path)).getAsJsonObject();
+            for (var e : manifest.entrySet()) {
+                PortableDiskImage.validatePath(e.getKey());
+                Path binary = WasmManager.getWasmBinPath().resolve(e.getKey());
+                String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(binary)));
+                if (!hash.equals(e.getValue().getAsString())) throw new IOException("Bundled binary changed: " + e.getKey());
+            }
+            return true;
+        } catch (Exception ex) { portableFailure = ex.getMessage(); EvansComputerMod.LOGGER.error("Cannot restart portable computer: {}", ex.getMessage()); return false; }
+    }
+    private String readPortableManifest() {
+        try { return Files.readString(computerStoragePath.resolve(".ecm/runtime.json")); }
+        catch (IOException ex) { throw new IllegalStateException("Cannot read run manifest", ex); }
+    }
+    public void coldBoot(String startup, boolean replay, boolean bootService) {
+        portableTasks.add(() -> {
+            try {
+            if (!validateBinaryManifest()) { faulted = true; return; }
+            if (replay && Files.exists(computerStoragePath.resolve(".ecm/runtime.json"))) {
+                var manifest = com.google.gson.JsonParser.parseString(readPortableManifest()).getAsJsonObject();
+                var result = callKernel("restore_state");
+                if (result == null || result.length == 0 || result[0] != 1) {
+                    faulted = true; portableFailure = "Computer run manifest rejected";
+                    EvansComputerMod.LOGGER.error("Computer run manifest rejected: {}", host.getComputerId());
+                } else if (bootService && manifest.getAsJsonArray("jobs").isEmpty() && !startup.isBlank()) {
+                    try { sendInput(startup + "\n"); } catch (Exception ex) { faulted = true; portableFailure = ex.getMessage(); }
+                }
+            } else if (!startup.isBlank()) {
+                try { sendInput(startup + "\n"); } catch (Exception ex) { faulted = true; }
+            }
+            } catch (Exception ex) { faulted = true; portableFailure = "Invalid run manifest: " + ex.getMessage(); }
+        });
+        wakeWorker();
+    }
+
     private void workerLoop() {
         EvansComputerMod.LOGGER.debug("WASM worker thread started");
         long nextDeadline = 0; // tick right after boot
@@ -564,6 +639,8 @@ public class ComputerInstance implements AutoCloseable {
                     waitForWork(100);
                     continue;
                 }
+                Runnable portable;
+                while ((portable = portableTasks.poll()) != null) portable.run();
                 boolean events = drainAndDeliverInterrupts();
 
                 String input;
@@ -612,7 +689,7 @@ public class ComputerInstance implements AutoCloseable {
     private void waitForWork(long ms) throws InterruptedException {
         if (ms <= 0) return;
         synchronized (workerWakeSignal) {
-            if (inputQueue.isEmpty() && interruptQueue.isEmpty() && !childActivity.get()
+            if (portableTasks.isEmpty() && inputQueue.isEmpty() && interruptQueue.isEmpty() && !childActivity.get()
                     && !netIpcBridge.hasNewRequests() && !shutdownRequested) {
                 workerWakeSignal.wait(ms);
             }
@@ -947,6 +1024,7 @@ public class ComputerInstance implements AutoCloseable {
         });
 
         hh("net_tx_frame_on", III, RET_I32, (inst, args) -> {
+            if (!host.allowsNetworking()) return retI32(-1);
             int index = (int) args[0];
             int bufPtr = (int) args[1];
             int frameLen = (int) args[2];
@@ -961,6 +1039,7 @@ public class ComputerInstance implements AutoCloseable {
         });
 
         hh("net_rx_frame_on", III, RET_I32, (inst, args) -> {
+            if (!host.allowsNetworking()) return retI32(-1);
             int index = (int) args[0];
             int bufPtr = (int) args[1];
             int bufLen = (int) args[2];
@@ -975,6 +1054,7 @@ public class ComputerInstance implements AutoCloseable {
         });
 
         hh("net_rx_frame_any", III, RET_I32, (inst, args) -> {
+            if (!host.allowsNetworking()) return retI32(-1);
             int bufPtr = (int) args[0];
             int bufLen = (int) args[1];
             int ifaceIdxPtr = (int) args[2];
@@ -1091,11 +1171,18 @@ public class ComputerInstance implements AutoCloseable {
      */
     private void createKernelExtensionStubs() {
         // FD operations — stubs returning -1
-        addStubI32_3("fd_open");
+        hh("fd_open", III, RET_I32, (inst, args) -> {
+            String path = readStringFromMemory((int) args[0], (int) args[1]);
+            MountedPath mp = resolveReadPath(path);
+            return retI32(mp == null ? -1 : processManager.openKernel(mp.realPath, (int) args[2], path.startsWith("server-bin/")));
+        });
         addStubI32_3("fd_read");
         addStubI32_3("fd_write");
-        addStubI32_1("fd_close");
-        addStubI32_2("pipe_create");
+        hh("fd_close", List.of(WasmValType.I32), RET_I32, (inst, args) -> retI32(processManager.closeKernel((int) args[0])));
+        hh("pipe_create", II, RET_I32, (inst, args) -> {
+            int[] fds = processManager.createKernelPipe();
+            memory.writeInt((int) args[0], fds[0]); memory.writeInt((int) args[1], fds[1]); return retI32(0);
+        });
 
         // process_spawn(path_ptr, path_len, argv_ptr, argv_len, stdin_fd, stdout_fd, stderr_fd) -> i32
         hh("process_spawn",
@@ -1113,8 +1200,17 @@ public class ComputerInstance implements AutoCloseable {
             String[] argv = argvStr != null ? argvStr.split("\n") : new String[]{path};
             int termW = (memory.readByte(fbBase + 2) & 0xFF) | ((memory.readByte(fbBase + 3) & 0xFF) << 8);
             int termH = (memory.readByte(fbBase + 4) & 0xFF) | ((memory.readByte(fbBase + 5) & 0xFF) << 8);
-            var env = java.util.Map.of("COLUMNS", String.valueOf(termW), "LINES", String.valueOf(termH));
-            int pid = processManager.spawn(mp.realPath, argv, env);
+            var env = new java.util.HashMap<String, String>();
+            try {
+                Path contextPath = computerStoragePath.resolve(".ecm/launch.json");
+                if (java.nio.file.Files.exists(contextPath)) {
+                    var context = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(contextPath)).getAsJsonObject();
+                    context.getAsJsonObject("environment").entrySet().forEach(e -> env.put(e.getKey(), e.getValue().getAsString()));
+                    env.put("PWD", context.get("cwd").getAsString());
+                }
+            } catch (Exception ex) { return retI32(-1); }
+            env.put("COLUMNS", String.valueOf(termW)); env.put("LINES", String.valueOf(termH));
+            int pid = processManager.spawn(mp.realPath, argv, env, (int) args[4], (int) args[5], (int) args[6]);
             return retI32(pid);
         });
 
@@ -1341,12 +1437,7 @@ public class ComputerInstance implements AutoCloseable {
             byte[] data = memory.readBytes(dataPtr, dataLen);
 
             // Create parent directories if needed (for nested paths like "dir/file.txt")
-            Path parent = filePath.getParent();
-            if (parent != null && !Files.exists(parent)) {
-                Files.createDirectories(parent);
-            }
-
-            Files.write(filePath, data, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
+            ComputerDisk.at(computerStoragePath).write(filePath, data);
             EvansComputerMod.LOGGER.debug("Wrote {} bytes to file: {}", dataLen, filename);
             return dataLen;
         } catch (Exception e) {
@@ -1425,7 +1516,7 @@ public class ComputerInstance implements AutoCloseable {
         }
 
         try {
-            Files.delete(filePath);
+            ComputerDisk.at(computerStoragePath).mutate(() -> { Files.delete(filePath); return null; });
             EvansComputerMod.LOGGER.debug("Deleted file: {}", filename);
             return 1;
         } catch (Exception e) {
@@ -1442,7 +1533,7 @@ public class ComputerInstance implements AutoCloseable {
         }
         Path dirPath = mp.realPath;
         try {
-            Files.createDirectories(dirPath);
+            ComputerDisk.at(computerStoragePath).mutate(() -> Files.createDirectories(dirPath));
             EvansComputerMod.LOGGER.debug("Created directory: {}", dirname);
             return 0;
         } catch (Exception e) {

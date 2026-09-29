@@ -118,7 +118,7 @@ public class WasiFunctions {
                 List.of(WasmValType.I32, WasmValType.I64, WasmValType.I32, WasmValType.I32),
                 RET_I32, (inst, args) -> {
             int fd = (int) args[0];
-            WasiFileDescriptor desc = state.fdTable.get(fd);
+            WasiFileDescriptor desc = SharedFd.resource(state.fdTable.get(fd));
             if (desc instanceof VfsFileFd vfs) {
                 try {
                     long newOff = vfs.seek(args[1], (int) args[2]);
@@ -137,10 +137,13 @@ public class WasiFunctions {
             WasmMemory mem = state.mem();
             // fdstat: filetype(1), fdflags(2), rights_base(8), rights_inheriting(8) = 24 bytes
             for (int i = 0; i < 24; i++) mem.writeByte(bufPtr + i, (byte) 0);
-            if (state.fdTable.get(fd) instanceof PipeFd p && p.isNonBlocking()) {
+            WasiFileDescriptor descriptor = SharedFd.resource(state.fdTable.get(fd));
+            if (descriptor instanceof PipeFd p && p.isNonBlocking()) {
                 mem.writeShort(bufPtr + 2, (short) FDFLAGS_NONBLOCK);
             }
-            if (fd <= 2) {
+            if (descriptor instanceof VfsFileFd) {
+                mem.writeByte(bufPtr, (byte) 4);
+            } else if (fd <= 2 || descriptor instanceof PipeFd) {
                 mem.writeByte(bufPtr, (byte) 2);  // FILETYPE_CHARACTER_DEVICE
             } else if (fd == 3) {
                 mem.writeByte(bufPtr, (byte) 3);  // FILETYPE_DIRECTORY
@@ -155,7 +158,7 @@ public class WasiFunctions {
         addWasi(sink, "fd_fdstat_set_flags", I32_I32, RET_I32, (inst, args) -> {
             // Only O_NONBLOCK on pipe ends (e.g. stdin) has an effect: it lets
             // interactive programs like ssh poll the keyboard between socket reads.
-            if (state.fdTable.get((int) args[0]) instanceof PipeFd p) {
+            if (SharedFd.resource(state.fdTable.get((int) args[0])) instanceof PipeFd p) {
                 p.setNonBlocking(((int) args[1] & FDFLAGS_NONBLOCK) != 0);
             }
             return retI32(ERRNO_SUCCESS);
@@ -166,7 +169,7 @@ public class WasiFunctions {
             int bufPtr = (int) args[1];
             WasmMemory mem = state.mem();
             for (int i = 0; i < 64; i++) mem.writeByte(bufPtr + i, (byte) 0);
-            WasiFileDescriptor desc = state.fdTable.get(fd);
+            WasiFileDescriptor desc = SharedFd.resource(state.fdTable.get(fd));
             if (desc instanceof VfsFileFd vfs) {
                 mem.writeByte(bufPtr + 16, (byte) 4);
                 try { mem.writeLong(bufPtr + 32, vfs.size()); } catch (IOException ignored) {}
@@ -295,16 +298,8 @@ public class WasiFunctions {
             WasmMemory mem = state.mem();
             String pathStr = mem.readString(pathPtr, pathLen);
 
-            if (pathStr.contains("..") || pathStr.startsWith("/")) {
-                EvansComputerMod.LOGGER.debug("WASI path_open: rejected path (traversal): {}", pathStr);
-                return retI32(ERRNO_NOENT);
-            }
-
-            Path filePath = state.storagePath.resolve(pathStr).normalize();
-            if (!filePath.startsWith(state.storagePath)) {
-                EvansComputerMod.LOGGER.debug("WASI path_open: rejected path (escape): {}", pathStr);
-                return retI32(ERRNO_NOENT);
-            }
+            Path filePath = resolveChildPath(state, pathStr);
+            if (filePath == null) return retI32(ERRNO_NOENT);
 
             boolean create = (oflags & 1) != 0;
             boolean trunc = (oflags & 8) != 0;
@@ -326,11 +321,10 @@ public class WasiFunctions {
                     EvansComputerMod.LOGGER.debug("WASI path_open: opened dir fd={}", newFd);
                 } else {
                     if (create && !Files.exists(filePath)) {
-                        Files.createDirectories(filePath.getParent());
-                        Files.createFile(filePath);
+                        com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> { Files.createDirectories(filePath.getParent()); return Files.createFile(filePath); });
                         EvansComputerMod.LOGGER.debug("WASI path_open: created new file");
                     }
-                    VfsFileFd vfs = new VfsFileFd(filePath, true, true, append);
+                    VfsFileFd vfs = new VfsFileFd(filePath, true, true, append, com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath));
                     if (trunc) vfs.truncate();
                     int newFd = state.fdTable.allocate(vfs);
                     mem.writeInt(fdOutPtr, newFd);
@@ -346,21 +340,35 @@ public class WasiFunctions {
         addWasi(sink, "path_create_directory", I32_I32_I32, RET_I32, (inst, args) -> {
             String pathStr = state.mem().readString((int) args[1], (int) args[2]);
             try {
-                Path p = state.storagePath.resolve(pathStr).normalize();
-                Files.createDirectories(p);
+                Path p = resolveChildPath(state, pathStr);
+                if (p == null) return retI32(ERRNO_NOENT);
+                com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> Files.createDirectories(p));
                 return retI32(ERRNO_SUCCESS);
             } catch (IOException e) {
                 return retI32(ERRNO_NOENT);
             }
         });
 
-        addWasi(sink, "path_remove_directory", I32_I32_I32, RET_I32, (inst, args) -> retI32(ERRNO_NOSYS));
+        addWasi(sink, "path_remove_directory", I32_I32_I32, RET_I32, (inst, args) -> {
+            Path path = resolveChildPath(state, state.mem().readString((int)args[1], (int)args[2]));
+            if (path == null || !Files.isDirectory(path)) return retI32(ERRNO_NOENT);
+            try { com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> { Files.delete(path); return null; }); return retI32(ERRNO_SUCCESS); }
+            catch (IOException ex) { return retI32(ERRNO_NOENT); }
+        });
+        addWasi(sink, "path_rename", java.util.Collections.nCopies(6, WasmValType.I32), RET_I32, (inst, args) -> {
+            Path from = resolveChildPath(state, state.mem().readString((int)args[1], (int)args[2]));
+            Path to = resolveChildPath(state, state.mem().readString((int)args[4], (int)args[5]));
+            if (from == null || to == null) return retI32(ERRNO_NOENT);
+            try { com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> Files.move(from, to, java.nio.file.StandardCopyOption.REPLACE_EXISTING)); return retI32(ERRNO_SUCCESS); }
+            catch (IOException ex) { return retI32(ERRNO_NOENT); }
+        });
 
         addWasi(sink, "path_unlink_file", I32_I32_I32, RET_I32, (inst, args) -> {
             String pathStr = state.mem().readString((int) args[1], (int) args[2]);
             try {
-                Path p = state.storagePath.resolve(pathStr).normalize();
-                Files.deleteIfExists(p);
+                Path p = resolveChildPath(state, pathStr);
+                if (p == null) return retI32(ERRNO_NOENT);
+                com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> Files.deleteIfExists(p));
                 return retI32(ERRNO_SUCCESS);
             } catch (IOException e) {
                 return retI32(ERRNO_NOENT);
@@ -369,7 +377,8 @@ public class WasiFunctions {
 
         addWasi(sink, "path_filestat_get", I32x5, RET_I32, (inst, args) -> {
             String pathStr = state.mem().readString((int) args[2], (int) args[3]);
-            Path p = state.storagePath.resolve(pathStr).normalize();
+            Path p = resolveChildPath(state, pathStr);
+                if (p == null) return retI32(ERRNO_NOENT);
             if (!Files.exists(p)) {
                 return retI32(ERRNO_NOENT);
             }
@@ -450,12 +459,7 @@ public class WasiFunctions {
             }
             try {
                 byte[] data = state.mem().readBytes(dataPtr, dataLen);
-                Path parent = filePath.getParent();
-                if (parent != null && !Files.exists(parent)) {
-                    Files.createDirectories(parent);
-                }
-                Files.write(filePath, data, java.nio.file.StandardOpenOption.CREATE,
-                        java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
+                com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).write(filePath, data);
                 return retI32(dataLen);
             } catch (IOException e) {
                 return retI32(-1);
@@ -484,7 +488,7 @@ public class WasiFunctions {
             Path filePath = resolveChildPath(state, path);
             if (filePath == null || !Files.exists(filePath)) return retI32(0);
             try {
-                Files.delete(filePath);
+                com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> { Files.delete(filePath); return null; });
                 return retI32(1);
             } catch (IOException e) {
                 return retI32(0);
@@ -496,7 +500,7 @@ public class WasiFunctions {
             Path dirPath = resolveChildPath(state, path);
             if (dirPath == null) return retI32(-1);
             try {
-                Files.createDirectories(dirPath);
+                com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).mutate(() -> Files.createDirectories(dirPath));
                 return retI32(0);
             } catch (IOException e) {
                 return retI32(-1);
@@ -1168,10 +1172,12 @@ public class WasiFunctions {
 
     private static Path resolveChildPath(WasiState state, String pathStr) {
         if (pathStr == null) return null;
-        if (pathStr.contains("..") || pathStr.startsWith("/")) return null;
-        Path filePath = state.storagePath.resolve(pathStr).normalize();
-        if (!filePath.startsWith(state.storagePath)) return null;
-        return filePath;
+        try {
+            String cwd = state.envVars.getOrDefault("PWD", "");
+            String relative = pathStr.startsWith("/") ? pathStr.substring(1) : cwd.isEmpty() ? pathStr : cwd + "/" + pathStr;
+            if (relative.isEmpty()) return state.storagePath;
+            return com.example.evanscomputermod.computer.ComputerDisk.at(state.storagePath).resolve(relative);
+        } catch (IOException ex) { return null; }
     }
 
     private static int wasifdWrite(WasiState state, int fd, int iovsPtr, int iovsLen, int nwrittenPtr) {

@@ -72,7 +72,7 @@ public class TerminalBlock extends BaseEntityBlock
 
     @Override
     protected BlockState mirror(BlockState state, Mirror mirror) {
-        return state.rotate(mirror.getRotation(state.getValue(FACING)));
+        return state.rotate(mirror.getRotation(state.getValue(FACING))).setValue(MIRRORED, mirror == Mirror.NONE ? state.getValue(MIRRORED) : !state.getValue(MIRRORED));
     }
 
     //? if <=1.21.1 {
@@ -92,6 +92,7 @@ public class TerminalBlock extends BaseEntityBlock
     //?}
 
     public static final EnumProperty<Direction> FACING = HorizontalDirectionalBlock.FACING;
+    public static final BooleanProperty MIRRORED = BooleanProperty.create("mirrored");
     public static final BooleanProperty LEFT_BAY = BooleanProperty.create("left_bay");
     public static final BooleanProperty RIGHT_BAY = BooleanProperty.create("right_bay");
     /** One property per bay slot, indexed like {@link ModuleBays#SLOT_NAMES}. */
@@ -108,6 +109,7 @@ public class TerminalBlock extends BaseEntityBlock
         super(properties);
         BlockState state = this.stateDefinition.any()
                 .setValue(FACING, Direction.NORTH)
+                .setValue(MIRRORED, false)
                 .setValue(LEFT_BAY, false)
                 .setValue(RIGHT_BAY, false);
         for (EnumProperty<ModuleSlotVisual> slot : SLOTS) state = state.setValue(slot, ModuleSlotVisual.EMPTY);
@@ -116,8 +118,10 @@ public class TerminalBlock extends BaseEntityBlock
 
     /** {@code state} showing {@code bays}' cards and modules. */
     public static BlockState withModules(BlockState state, ModuleBays bays) {
-        state = state.setValue(LEFT_BAY, bays.hasBay(ModuleBays.LEFT)).setValue(RIGHT_BAY, bays.hasBay(ModuleBays.RIGHT));
-        for (int i = 0; i < ModuleBays.SLOTS; i++) state = state.setValue(SLOTS[i], bays.visual(i));
+        boolean mirrored = state.getValue(MIRRORED);
+        state = state.setValue(LEFT_BAY, bays.hasBay(mirrored ? ModuleBays.RIGHT : ModuleBays.LEFT))
+                .setValue(RIGHT_BAY, bays.hasBay(mirrored ? ModuleBays.LEFT : ModuleBays.RIGHT));
+        for (int i = 0; i < ModuleBays.SLOTS; i++) state = state.setValue(SLOTS[i], bays.visual(mirrored ? i ^ 2 : i));
         return state;
     }
     
@@ -128,7 +132,7 @@ public class TerminalBlock extends BaseEntityBlock
     
     @Override
     protected void createBlockStateDefinition(StateDefinition.Builder<Block, BlockState> builder) {
-        builder.add(FACING, LEFT_BAY, RIGHT_BAY);
+        builder.add(FACING, MIRRORED, LEFT_BAY, RIGHT_BAY);
         builder.add(SLOTS);
     }
     
@@ -232,6 +236,14 @@ public class TerminalBlock extends BaseEntityBlock
         }
     }
     
+    //? if <=1.21.1 {
+    @Override protected void onRemove(BlockState state, Level level, BlockPos pos, BlockState replacement, boolean moving) {
+        if (state.getBlock() != replacement.getBlock() && level.getBlockEntity(pos) instanceof TerminalBlockEntity terminal)
+            terminal.releasePortableClaim();
+        super.onRemove(state, level, pos, replacement, moving);
+    }
+    //?}
+
     // ==================== Module bays ====================
 
     //? if >=26.1 {

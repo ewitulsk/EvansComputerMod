@@ -150,46 +150,72 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     private boolean diskRestored = false;
     private boolean writingUpdateTag = false;
 
-    // A location binding distinguishes chunk reloads from copies, including unloaded originals.
-    // Live Sable moves bypass restoration through adoptComputer.
-    private String currentImageBinding() {
-        String key = level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
-                .toAbsolutePath().normalize() + "|" + level.dimension().toString() + "|" + worldPosition.asLong();
-        return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    private boolean importedComputer;
+    private String imageError = "";
+    private java.util.List<String> requiredPeripherals = java.util.List.of();
+    private boolean coldBootQueued;
+    private String moveToken = "";
+    private boolean bootService;
+    public String storageLocation() { return level.dimension() + "@" + worldPosition.asLong(); }
+    private com.example.evanscomputermod.computer.ComputerWorldData ownership() {
+        return com.example.evanscomputermod.computer.ComputerWorldData.get(level.getServer());
     }
-
+    private String currentImageBinding() { return ownership().binding(storageLocation()); }
+    @Override public boolean allowsNetworking() {
+        return !importedComputer || com.example.evanscomputermod.computer.PortableConfig.IMPORT_POLICY.get()
+                == com.example.evanscomputermod.computer.PortableConfig.ImportPolicy.TRUSTED;
+    }
+    private com.example.evanscomputermod.computer.ComputerDisk disk() {
+        return com.example.evanscomputermod.computer.ComputerDisk.at(getStoragePath());
+    }
+    public String getImageError() { return imageError; }
+    private void rejectImage(String reason) {
+        imageError = reason;
+        EvansComputerMod.LOGGER.error("Computer {} at {}: {}", computerId, worldPosition, reason);
+        setChanged();
+        level.sendBlockUpdated(worldPosition, getBlockState(), getBlockState(), 3);
+    }
     private void restorePortableDisk() {
         if (diskRestored || level == null || level.isClientSide() || computer != null) return;
         if (imageVersion != 1) throw new IllegalStateException("Unsupported computer image version " + imageVersion);
-        if (!diskImage.isEmpty()) {
-            try {
-                // Decode before assigning an identity or touching any existing disk.
-                com.example.evanscomputermod.computer.PortableDiskImage.decode(diskImage);
-                if (!currentImageBinding().equals(imageBinding)) computerId = UUID.randomUUID();
-                com.example.evanscomputermod.computer.PortableDiskImage.restore(
-                        java.nio.file.Path.of("computer-data", computerId.toString()), diskImage);
-            } catch (java.io.IOException ex) {
-                throw new IllegalStateException("Cannot restore portable computer disk", ex);
-            }
-        }
-        imageBinding = currentImageBinding();
-        diskRestored = true;
-        setChanged();
+        try {
+            var decoded = diskImage.isEmpty() ? java.util.Map.<String, byte[]>of()
+                    : com.example.evanscomputermod.computer.PortableDiskImage.decode(diskImage);
+            int expanded = decoded.values().stream().filter(java.util.Objects::nonNull).mapToInt(v -> v.length).sum();
+            if (expanded > com.example.evanscomputermod.computer.PortableConfig.DISK_BYTES.get()
+                    || decoded.size() > com.example.evanscomputermod.computer.PortableConfig.FILES.get()
+                    || java.util.Base64.getDecoder().decode(diskImage).length > com.example.evanscomputermod.computer.PortableConfig.ZIP_BYTES.get())
+                throw new IllegalStateException("Computer image exceeds server limits");
+            if (startupCommand.length() > 4096 || startupCommand.contains("\n") || startupCommand.contains("\r"))
+                throw new IllegalStateException("Invalid startup command");
+            String oldBinding = UUID.nameUUIDFromBytes((level.getServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .toAbsolutePath().normalize() + "|" + level.dimension() + "|" + worldPosition.asLong())
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+            UUID oldId = computerId;
+            boolean own = ownership().finishContraption(oldId, moveToken, storageLocation()) || ownership().owns(oldId, storageLocation()) || currentImageBinding().equals(imageBinding)
+                    || oldBinding.equals(imageBinding) || diskImage.isEmpty();
+            computerId = ownership().claim(oldId, storageLocation(), own);
+            moveToken = "";
+            importedComputer |= !computerId.equals(oldId) || (!own && !diskImage.isEmpty());
+            ownership().account(computerId, java.util.Base64.getDecoder().decode(diskImage).length,
+                    com.example.evanscomputermod.computer.PortableConfig.WORLD_BYTES.get());
+            disk().migrate(java.nio.file.Path.of("computer-data", oldId.toString()));
+            if (!diskImage.isEmpty()) disk().restore(diskImage);
+            imageBinding = currentImageBinding(); diskRestored = true; setChanged();
+        } catch (java.io.IOException ex) { throw new IllegalStateException("Cannot restore computer disk: " + ex.getMessage(), ex); }
     }
-
     private void capturePortableDisk() {
         if (writingUpdateTag || level == null || level.isClientSide()) return;
-        // Never overwrite an un-restored authored image with an empty host cache.
-        if (!diskRestored && !diskImage.isEmpty()) return;
+        if ((!diskRestored || coldBootQueued) && !diskImage.isEmpty()) return;
         try {
-            diskImage = com.example.evanscomputermod.computer.PortableDiskImage.capture(
-                    java.nio.file.Path.of("computer-data", computerId.toString()));
-            imageVersion = 1;
-            imageBinding = currentImageBinding();
-        } catch (java.io.IOException ex) {
-            // Failing loudly avoids exporting a stale disk as if it were current.
-            throw new IllegalStateException("Cannot capture portable computer disk", ex);
-        }
+            if (!diskRestored) restorePortableDisk();
+            String captured = computer != null && !computer.isFaulted() ? computer.snapshotDisk() : disk().snapshot();
+            requiredPeripherals = peripheralHub.names();
+            ownership().account(computerId, java.util.Base64.getDecoder().decode(captured).length,
+                    com.example.evanscomputermod.computer.PortableConfig.WORLD_BYTES.get());
+            diskImage = captured; imageError = "";
+            imageVersion = 1; imageBinding = currentImageBinding();
+        } catch (Exception ex) { rejectImage("Cannot capture disk: " + ex.getMessage()); }
     }
 
     // Async loading state
@@ -246,6 +272,9 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         public Direction facing() {
             return getBlockState().getValue(TerminalBlock.FACING);
         }
+
+        @Override
+        public boolean mirrored() { return getBlockState().getValue(TerminalBlock.MIRRORED); }
 
         @Override
         public UUID computerId() {
@@ -324,6 +353,17 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
      * detected a dirty counter change. Runs every game tick (~50ms) on the server thread.
      */
     public void serverTick() {
+        if (computer != null && !computer.getPortableFailure().isEmpty() && !imageError.equals(computer.getPortableFailure())) rejectImage(computer.getPortableFailure());
+        if (computer != null && coldBootQueued && peripheralsStarted) {
+            peripheralHub.rescanSides();
+            if (peripheralHub.names().containsAll(requiredPeripherals)) {
+                coldBootQueued = false;
+                boolean idleOnly = importedComputer && com.example.evanscomputermod.computer.PortableConfig.IMPORT_POLICY.get()
+                        == com.example.evanscomputermod.computer.PortableConfig.ImportPolicy.IDLE_ONLY;
+                computer.coldBoot(idleOnly ? "" : startupCommand, !idleOnly, bootService);
+                computer.getPeripheralEvents().ready(importedComputer);
+            }
+        }
         if (!peripheralsStarted) {
             startPeripherals();
         }
@@ -730,8 +770,8 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
                     case 1 -> Direction.UP;
                     case 2 -> facing;
                     case 3 -> facing.getOpposite();
-                    case 4 -> facing.getCounterClockWise();
-                    case 5 -> facing.getClockWise();
+                    case 4 -> getBlockState().getValue(TerminalBlock.MIRRORED) ? facing.getClockWise() : facing.getCounterClockWise();
+                    case 5 -> getBlockState().getValue(TerminalBlock.MIRRORED) ? facing.getCounterClockWise() : facing.getClockWise();
                     default -> Direction.NORTH;
                 };
             }
@@ -803,7 +843,10 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             return;
         }
 
-        restorePortableDisk();
+        try { restorePortableDisk(); } catch (IllegalStateException ex) { rejectImage(ex.getMessage()); return; }
+        if (!ownership().start(computerId, com.example.evanscomputermod.computer.PortableConfig.RUNNING.get())) {
+            rejectImage("Server running-computer limit reached"); return;
+        }
         wasmLoading = true;
         EvansComputerMod.LOGGER.info("Loading terminal...");
 
@@ -847,12 +890,13 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
 
         if (error != null) {
             wasmInitialized = true;
+            ownership().stop(computerId);
 
             Throwable cause = error;
             while (cause.getCause() != null) {
                 cause = cause.getCause();
             }
-            EvansComputerMod.LOGGER.error("Error loading WASM module: {} - {}", wasmModule, cause.getMessage());
+            rejectImage("Cannot load " + wasmModule + ": " + cause.getMessage());
 
             setChanged();
             if (level != null && !level.isClientSide()) {
@@ -878,7 +922,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
 
             computer.startWorkerThread();
             rescanScreenCluster();
-            if (!startupCommand.isBlank()) computer.sendInput(startupCommand + "\n");
+            coldBootQueued = true;
         } catch (WasmManager.WasmExecutionException e) {
             EvansComputerMod.LOGGER.error("Failed to execute WASM main", e);
         }
@@ -900,6 +944,20 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
      * {@link #setRemoved()} will not tear down the live ComputerInstance.
      * Paired with {@link #adoptComputer} on the destination BE.
      */
+    public String beginContraptionMove() {
+        restorePortableDisk();
+        return ownership().beginContraption(computerId, storageLocation());
+    }
+    public void beginPortableMove(net.minecraft.server.level.ServerLevel destination, BlockPos pos) {
+        restorePortableDisk();
+        ownership().beginMove(computerId, storageLocation(), destination.dimension() + "@" + pos.asLong());
+        transferring = true;
+    }
+    public void finishPortableMove() {
+        if (!ownership().inTransit(computerId)) { restorePortableDisk(); return; }
+        ownership().finishMove(computerId, storageLocation());
+        diskRestored = true; imageBinding = currentImageBinding();
+    }
     public void setTransferring(boolean transferring) {
         this.transferring = transferring;
     }
@@ -912,6 +970,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     public static final class TransferBundle {
         public final ComputerInstance computer;
         public final boolean wasmInitialized;
+        public boolean coldBootQueued;
         @Nullable public final TerminalDisplay screenDisplay;
         @Nullable public final ScreenClusterInfo screenClusterInfo;
         public final boolean screenPowered;
@@ -957,7 +1016,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     public TransferBundle captureForTransfer() {
         if (computer == null) return null;
         this.transferring = true;
-        return new TransferBundle(
+        TransferBundle bundle = new TransferBundle(
                 computer,
                 wasmInitialized,
                 screenDisplay,
@@ -970,6 +1029,8 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
                 disabledFacesMask,
                 interfaceExitPositions != null ? interfaceExitPositions.clone() : null
         );
+        bundle.coldBootQueued = coldBootQueued;
+        return bundle;
     }
 
     /**
@@ -1002,6 +1063,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         this.computer = bundle.computer;
         this.computer.setHost(this);
         this.wasmInitialized = bundle.wasmInitialized;
+        this.coldBootQueued = bundle.coldBootQueued;
         this.wasRunning = true;
 
         this.screenDisplay = bundle.screenDisplay;
@@ -1154,7 +1216,9 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
      * Used by both setRemoved() (block broken) and onChunkUnloaded().
      */
     private void shutdownComputer() {
-        ComputerRegistry.unregister(computerId);
+        ComputerRegistry.unregister(computerId, this);
+        if (computer != null && computer.getHost() != this) computer = null;
+        if (level != null && !level.isClientSide() && (computer != null || ownership().owns(computerId, storageLocation()))) ownership().stop(computerId);
 
         // Unregister from cable network manager
         if (computer != null) {
@@ -1178,6 +1242,18 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         wasmInitialized = false;
     }
 
+    public void releasePortableClaim() {
+        if (level == null || level.isClientSide() || transferring) return;
+        if (!ownership().owns(computerId, storageLocation()) || ownership().inTransit(computerId)) return;
+        ownership().release(computerId, storageLocation());
+        com.example.evanscomputermod.computer.ComputerDisk.forget(getStoragePath());
+    }
+    //? if >=26.1 {
+    @Override public void preRemoveSideEffects(BlockPos pos, BlockState replacement) {
+        if (replacement.getBlock() != getBlockState().getBlock()) releasePortableClaim();
+        super.preRemoveSideEffects(pos, replacement);
+    }
+    //?}
     @Override
     public void setRemoved() {
         super.setRemoved();
@@ -1191,6 +1267,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             // the adopt path fails we still auto-boot from the NBT snapshot.
             return;
         }
+
         wasRunning = false; // Block broken — don't auto-start
         shutdownComputer();
     }
@@ -1215,7 +1292,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
                             initializeWasm();
                         }
                     } catch (IllegalStateException ex) {
-                        EvansComputerMod.LOGGER.error("Portable image rejected at {}", worldPosition, ex);
+                        rejectImage(ex.getMessage());
                     }
                 }
             });
@@ -1225,6 +1302,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     @Override
     public void onChunkUnloaded() {
         super.onChunkUnloaded();
+        if (transferring) return;
         stopPeripherals();
         // Gracefully stop the computer but keep wasRunning true (already saved to NBT)
         // so it auto-starts when the chunk reloads.
@@ -1544,6 +1622,17 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         return (side >= 0 && side < 6) ? redstoneOutput[side] : 0;
     }
 
+    private void restoreOrientation(String previous, boolean mirrored) {
+        Direction old = Direction.byName(previous);
+        if (old == null || old.getAxis().isVertical()) return;
+        Direction now = getBlockState().getValue(TerminalBlock.FACING);
+        boolean mirrorNow = getBlockState().getValue(TerminalBlock.MIRRORED);
+        int[] saved = redstoneOutput.clone();
+        Direction[] before = {Direction.DOWN, Direction.UP, old, old.getOpposite(), mirrored ? old.getClockWise() : old.getCounterClockWise(), mirrored ? old.getCounterClockWise() : old.getClockWise()};
+        Direction[] after = {Direction.DOWN, Direction.UP, now, now.getOpposite(), mirrorNow ? now.getClockWise() : now.getCounterClockWise(), mirrorNow ? now.getCounterClockWise() : now.getClockWise()};
+        for (int i = 0; i < 6; i++) redstoneOutput[after[i].ordinal()] = saved[before[i].ordinal()];
+    }
+
     // ==================== NBT Serialization ====================
 
     //? if >=26.1 {
@@ -1556,8 +1645,13 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             output.store("diskImage", com.mojang.serialization.Codec.BYTE_BUFFER,
                     java.nio.ByteBuffer.wrap(java.util.Base64.getDecoder().decode(diskImage)));
             output.putString("imageBinding", imageBinding);
+            output.putString("moveToken", moveToken);
             output.putString("startupCommand", startupCommand);
+            output.putBoolean("bootService", bootService);
         }
+        output.putBoolean("importedComputer", importedComputer);
+        output.putString("imageError", imageError);
+        if (!writingUpdateTag) output.putString("requiredPeripherals", String.join(",", requiredPeripherals));
         output.store("computerId", UUIDUtil.CODEC, computerId);
 
         // Save framebuffer as Base64-encoded string
@@ -1568,6 +1662,8 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         output.putString("wasmModule", wasmModule);
         output.putString("wasmFunction", wasmFunction);
         output.putIntArray("redstoneOutput", redstoneOutput);
+        output.putString("imageFacing", getBlockState().getValue(TerminalBlock.FACING).getName());
+        output.putBoolean("imageMirrored", getBlockState().getValue(TerminalBlock.MIRRORED));
         InstalledModules modules = moduleBays.snapshot();
         if (!modules.isEmpty()) output.store("modules", InstalledModules.CODEC, modules);
 
@@ -1577,6 +1673,9 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     @Override
     protected void loadAdditional(ValueInput input) {
         super.loadAdditional(input);
+        importedComputer = input.getBooleanOr("importedComputer", false);
+        imageError = input.getStringOr("imageError", "");
+        requiredPeripherals = java.util.Arrays.stream(input.getStringOr("requiredPeripherals", "").split(",")).filter(v -> !v.isEmpty()).toList();
         imageVersion = input.getIntOr("imageVersion", 1);
         diskImage = input.read("diskImage", com.mojang.serialization.Codec.BYTE_BUFFER)
                 .map(buffer -> {
@@ -1585,7 +1684,9 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
                     return java.util.Base64.getEncoder().encodeToString(bytes);
                 }).orElseGet(() -> input.getStringOr("diskImage", ""));
         imageBinding = input.getStringOr("imageBinding", "");
+        moveToken = input.getStringOr("moveToken", "");
         startupCommand = input.getStringOr("startupCommand", "");
+        bootService = input.getBooleanOr("bootService", false);
         diskRestored = false;
         input.read("computerId", UUIDUtil.CODEC).ifPresent(id -> computerId = id);
 
@@ -1602,6 +1703,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         input.getIntArray("redstoneOutput").ifPresent(saved -> {
             System.arraycopy(saved, 0, redstoneOutput, 0, Math.min(saved.length, 6));
         });
+        restoreOrientation(input.getStringOr("imageFacing", ""), input.getBooleanOr("imageMirrored", false));
         moduleBays.restore(input.read("modules", InstalledModules.CODEC).orElse(InstalledModules.EMPTY));
     }
     //?} else {
@@ -1613,8 +1715,13 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             tag.putInt("imageVersion", imageVersion);
             tag.putByteArray("diskImage", java.util.Base64.getDecoder().decode(diskImage));
             tag.putString("imageBinding", imageBinding);
+            tag.putString("moveToken", moveToken);
             tag.putString("startupCommand", startupCommand);
+            tag.putBoolean("bootService", bootService);
         }
+        tag.putBoolean("importedComputer", importedComputer);
+        tag.putString("imageError", imageError);
+        if (!writingUpdateTag) tag.putString("requiredPeripherals", String.join(",", requiredPeripherals));
         UUIDUtil.CODEC.encodeStart(net.minecraft.nbt.NbtOps.INSTANCE, computerId)
                 .result().ifPresent(t -> tag.put("computerId", t));
 
@@ -1625,6 +1732,8 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         tag.putString("wasmModule", wasmModule);
         tag.putString("wasmFunction", wasmFunction);
         tag.putIntArray("redstoneOutput", redstoneOutput);
+        tag.putString("imageFacing", getBlockState().getValue(TerminalBlock.FACING).getName());
+        tag.putBoolean("imageMirrored", getBlockState().getValue(TerminalBlock.MIRRORED));
         InstalledModules modules = moduleBays.snapshot();
         if (!modules.isEmpty()) {
             InstalledModules.CODEC.encodeStart(registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), modules)
@@ -1637,11 +1746,16 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     @Override
     protected void loadAdditional(CompoundTag tag, HolderLookup.Provider registries) {
         super.loadAdditional(tag, registries);
+        importedComputer = tag.getBoolean("importedComputer");
+        imageError = tag.getString("imageError");
+        requiredPeripherals = java.util.Arrays.stream(tag.getString("requiredPeripherals").split(",")).filter(v -> !v.isEmpty()).toList();
         imageVersion = tag.contains("imageVersion") ? tag.getInt("imageVersion") : 1;
         diskImage = tag.contains("diskImage", 7)
                 ? java.util.Base64.getEncoder().encodeToString(tag.getByteArray("diskImage")) : tag.getString("diskImage");
         imageBinding = tag.getString("imageBinding");
+        moveToken = tag.getString("moveToken");
         startupCommand = tag.getString("startupCommand");
+        bootService = tag.getBoolean("bootService");
         diskRestored = false;
         if (tag.contains("computerId")) {
             UUIDUtil.CODEC.parse(net.minecraft.nbt.NbtOps.INSTANCE, tag.get("computerId"))
@@ -1669,6 +1783,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
             modules = InstalledModules.CODEC.parse(registries.createSerializationContext(net.minecraft.nbt.NbtOps.INSTANCE), tag.get("modules"))
                     .result().orElse(InstalledModules.EMPTY);
         }
+        restoreOrientation(tag.getString("imageFacing"), tag.getBoolean("imageMirrored"));
         moduleBays.restore(modules);
     }*/
     //?}
@@ -1726,7 +1841,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         if (level == null || level.isClientSide()) return;
         if (computer == null) return;
 
-        java.nio.file.Path computerDir = java.nio.file.Paths.get("computer-data", computerId.toString());
+        java.nio.file.Path computerDir = getStoragePath();
         try {
             java.nio.file.Files.createDirectories(computerDir);
             java.nio.file.Files.writeString(computerDir.resolve("visual_program.py"), pythonCode);
@@ -1743,7 +1858,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         String sanitized = sanitizeVisualFileName(fileName);
         if (sanitized.isEmpty()) return;
 
-        java.nio.file.Path visualDir = java.nio.file.Paths.get("computer-data", computerId.toString(), "visual");
+        java.nio.file.Path visualDir = getStoragePath().resolve("visual");
         try {
             java.nio.file.Files.createDirectories(visualDir);
             java.nio.file.Files.writeString(visualDir.resolve(sanitized + ".vpl"), jsonContent);
@@ -1753,7 +1868,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
     }
 
     public List<String> listVisualPrograms() {
-        java.nio.file.Path visualDir = java.nio.file.Paths.get("computer-data", computerId.toString(), "visual");
+        java.nio.file.Path visualDir = getStoragePath().resolve("visual");
         List<String> result = new ArrayList<>();
         if (!java.nio.file.Files.isDirectory(visualDir)) return result;
 
@@ -1773,7 +1888,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         String sanitized = sanitizeVisualFileName(fileName);
         if (sanitized.isEmpty()) return null;
 
-        java.nio.file.Path file = java.nio.file.Paths.get("computer-data", computerId.toString(), "visual", sanitized + ".vpl");
+        java.nio.file.Path file = getStoragePath().resolve("visual").resolve(sanitized + ".vpl");
         if (!java.nio.file.Files.exists(file)) return null;
 
         try {

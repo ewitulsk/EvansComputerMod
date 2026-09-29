@@ -186,6 +186,7 @@ public class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
 
         // Render terminal
         renderTerminal(extractor);
+        if (!menu.getBlockEntity().getImageError().isEmpty()) extractor.text(font, menu.getBlockEntity().getImageError(), leftPos + 8, topPos + 8, 0xFFFF5555, true);
 
         // Don't call super.extractRenderState() to avoid rendering inventory slots
     }
@@ -201,6 +202,7 @@ public class TerminalScreen extends AbstractContainerScreen<TerminalMenu> {
         // We call the base render which paints background (via our renderBg) then slots.
         this.renderBackground(gfx, mouseX, mouseY, partialTick);
         renderTerminal(gfx);
+        if (!menu.getBlockEntity().getImageError().isEmpty()) gfx.drawString(font, menu.getBlockEntity().getImageError(), leftPos + 8, topPos + 8, 0xFFFF5555, true);
     }
 
     @Override

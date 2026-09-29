@@ -82,6 +82,17 @@ class PortableDiskImageTest {
         assertThrows(IOException.class, () -> PortableDiskImage.capture(temp.resolve("large")));
     }
 
+    @Test void timestampsAndPortableNamesSurviveOrFailBeforeReplacement() throws Exception {
+        Path source = temp.resolve("metadata"); Files.createDirectories(source);
+        Files.writeString(source.resolve("run.py"), "pass");
+        var timestamp = java.nio.file.attribute.FileTime.fromMillis(1700000000000L);
+        Files.setLastModifiedTime(source.resolve("run.py"), timestamp);
+        Path target = temp.resolve("restored"); PortableDiskImage.restore(target, PortableDiskImage.capture(source));
+        assertEquals(timestamp, Files.getLastModifiedTime(target.resolve("run.py")));
+        for (String name : new String[] {"CON", "nul.txt", "a?b", "x/COM1.py"})
+            assertThrows(IOException.class, () -> PortableDiskImage.restore(target, zip(name, new byte[0])));
+        assertEquals("pass", Files.readString(target.resolve("run.py")));
+    }
     private static String zip(String name, byte[] data) throws IOException {
         var bytes = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(bytes)) {
@@ -90,5 +101,14 @@ class PortableDiskImageTest {
             zip.closeEntry();
         }
         return Base64.getEncoder().encodeToString(bytes.toByteArray());
+    }
+    @Test void rejectsCaseAliasedImplicitDirectories() throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            for (String name : new String[]{"Route/one", "route/two"}) {
+                zip.putNextEntry(new ZipEntry(name)); zip.write(1); zip.closeEntry();
+            }
+        }
+        assertThrows(IOException.class, () -> PortableDiskImage.decode(Base64.getEncoder().encodeToString(bytes.toByteArray())));
     }
 }

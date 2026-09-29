@@ -36,9 +36,12 @@ public final class PeripheralEventBus {
 
     private final List<Subscriber> subscribers = new CopyOnWriteArrayList<>();
 
+    private volatile Event readiness;
+    public void ready(boolean imported) { readiness = new Event("computer_ready", PeripheralValues.encode(java.util.List.of("computer_ready", "", imported))); post("computer_ready", "", imported); }
     public Subscriber subscribe() {
         Subscriber s = new Subscriber();
         subscribers.add(s);
+        Event event = readiness; if (event != null) synchronized (s) { s.queue.add(event); }
         return s;
     }
 

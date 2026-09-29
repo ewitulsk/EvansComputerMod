@@ -44,3 +44,8 @@ versionRange = "[6.0.10,)"
 ordering = "AFTER"
 side = "BOTH"
 #?}
+
+#? if <=1.21.1 {
+[[mixins]]
+config = "evanscomputermod.create.mixins.json"
+#?}

@@ -22,8 +22,38 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class ProcessManager {
 
     private final Map<Integer, ProcessEntry> processes = new ConcurrentHashMap<>();
+    private final Map<Integer, Path> binaryPaths = new ConcurrentHashMap<>();
+    public java.util.List<Path> activeBinaryPaths() { return binaryPaths.entrySet().stream().filter(e -> { var process = processes.get(e.getKey()); return process != null && process.state != ProcessState.ZOMBIE; }).map(Map.Entry::getValue).distinct().toList(); }
     private final AtomicInteger nextPid = new AtomicInteger(1);
     private final Path storagePath;
+    private final Map<Integer, SharedFd> kernelFds = new HashMap<>();
+    private int nextKernelFd = 4;
+    public int openKernel(Path path, int flags, boolean readOnly) {
+        boolean writable = (flags & 3) != 0;
+        if (readOnly && writable) return -1;
+        try {
+            var disk = com.example.evanscomputermod.computer.ComputerDisk.at(storagePath);
+            return disk.mutate(() -> {
+                if ((flags & 4) != 0) { Files.createDirectories(path.getParent()); if (!Files.exists(path)) Files.createFile(path); }
+                VfsFileFd fd = new VfsFileFd(path, !writable || (flags & 2) != 0, writable, (flags & 16) != 0, disk);
+                if ((flags & 8) != 0 && writable) fd.truncate();
+                int result = nextKernelFd++; kernelFds.put(result, new SharedFd(fd)); return result;
+            });
+        } catch (java.io.IOException ex) { return -1; }
+    }
+    public int[] createKernelPipe() {
+        WasiPipe pipe = new WasiPipe(65536);
+        pipe.setOnActivity(() -> activityListener.run());
+        int read = nextKernelFd++, write = nextKernelFd++;
+        kernelFds.put(read, new SharedFd(new PipeFd(pipe, true)));
+        kernelFds.put(write, new SharedFd(new PipeFd(pipe, false)));
+        return new int[] {read, write};
+    }
+    public int closeKernel(int fd) {
+        SharedFd descriptor = kernelFds.remove(fd);
+        if (descriptor == null) return -1;
+        descriptor.close(); return 0;
+    }
     private final NetIpcBridge netIpcBridge;
     private final ChildHostBridge childBridge;
 
@@ -41,6 +71,18 @@ public class ProcessManager {
 
     public ProcessManager(Path storagePath, NetIpcBridge netIpcBridge, ChildHostBridge childBridge) {
         this.storagePath = storagePath;
+        try {
+            com.example.evanscomputermod.computer.ComputerDisk.at(storagePath).mutate(() -> {
+                for (String name : List.of("hooks", "acks")) {
+                    Path directory = storagePath.resolve(".ecm/" + name);
+                    if (Files.isDirectory(directory)) try (var entries = Files.list(directory)) {
+                        for (Path path : entries.toList()) if (Files.isRegularFile(path)) Files.delete(path);
+                    }
+                }
+                Files.deleteIfExists(storagePath.resolve(".ecm/checkpoint-request"));
+                return null;
+            });
+        } catch (java.io.IOException ex) { throw new IllegalStateException("Cannot reset checkpoint handshake", ex); }
         this.netIpcBridge = netIpcBridge;
         this.childBridge = childBridge;
     }
@@ -49,12 +91,20 @@ public class ProcessManager {
      * Spawn a child WASI process.
      */
     public int spawn(Path wasmPath, String[] argv, java.util.Map<String, String> envVars) {
+        return spawn(wasmPath, argv, envVars, 0, 1, 2);
+    }
+    public int spawn(Path wasmPath, String[] argv, java.util.Map<String, String> envVars, int stdin, int stdout, int stderr) {
+        if (processes.values().stream().filter(e -> e.state != ProcessState.ZOMBIE).count()
+                >= com.example.evanscomputermod.computer.PortableConfig.PROCESSES.get()) return -1;
+        for (int fd : new int[] {stdin, stdout, stderr}) if (fd > 2 && !kernelFds.containsKey(fd)) return -1;
         if (!Files.exists(wasmPath)) {
             EvansComputerMod.LOGGER.warn("WASI spawn: file not found: {}", wasmPath);
             return -1;
         }
 
         int pid = nextPid.getAndIncrement();
+        var childEnv = new HashMap<>(envVars);
+        childEnv.put("ECM_PID", Integer.toString(pid));
 
         WasiPipe stdoutPipe = new WasiPipe(16384);
         WasiPipe stdinPipe = new WasiPipe(4096);
@@ -63,14 +113,15 @@ public class ProcessManager {
         childInputPipes.put(pid, stdinPipe);
 
         FdTable fdTable = new FdTable();
-        fdTable.insertAt(0, new PipeFd(stdinPipe, true));
-        fdTable.insertAt(1, new PipeFd(stdoutPipe, false));
-        fdTable.insertAt(2, new PipeFd(stdoutPipe, false));
+        fdTable.insertAt(0, stdin > 2 ? kernelFds.get(stdin).retain() : new PipeFd(stdinPipe, true));
+        fdTable.insertAt(1, stdout > 2 ? kernelFds.get(stdout).retain() : new PipeFd(stdoutPipe, false));
+        fdTable.insertAt(2, stderr > 2 ? kernelFds.get(stderr).retain() : new PipeFd(stdoutPipe, false));
 
         String name = wasmPath.getFileName().toString();
         CountDownLatch exitLatch = new CountDownLatch(1);
         ProcessEntry entry = new ProcessEntry(pid, name, exitLatch);
         processes.put(pid, entry);
+        binaryPaths.put(pid, wasmPath.toAbsolutePath().normalize());
 
         byte[] wasmBytes;
         try {
@@ -83,11 +134,12 @@ public class ProcessManager {
         }
 
         Thread childThread = new Thread(() -> {
-            int exitCode = runWasiProcess(wasmBytes, argv, fdTable, pid, envVars);
+            int exitCode = runWasiProcess(wasmBytes, argv, fdTable, pid, childEnv);
             entry.exitCode = exitCode;
             entry.state = ProcessState.ZOMBIE;
             // Requests the dead child left queued can never be answered.
             netIpcBridge.cancelPending(pid);
+            fdTable.closeAll();
             stdoutPipe.closeWrite();
             stdinPipe.closeRead();
             exitLatch.countDown();
@@ -103,6 +155,23 @@ public class ProcessManager {
         return pid;
     }
 
+    /** Cooperative hooks must use disk-only operations; a failed hook rejects the image. */
+    public void checkpoint() throws Exception {
+        var disk = com.example.evanscomputermod.computer.ComputerDisk.at(storagePath);
+        String token = UUID.randomUUID().toString();
+        var expected = processes.values().stream().filter(e -> e.state != ProcessState.ZOMBIE)
+                .map(e -> e.pid).filter(pid -> Files.exists(storagePath.resolve(".ecm/hooks/" + pid))).toList();
+        if (expected.isEmpty()) return;
+        disk.mutate(() -> { Files.createDirectories(storagePath.resolve(".ecm")); Files.writeString(storagePath.resolve(".ecm/checkpoint-request"), token); return null; });
+        long deadline = System.nanoTime() + 500_000_000L;
+        for (int pid : expected) {
+            Path ack = storagePath.resolve(".ecm/acks/" + pid);
+            while (!Files.exists(ack) || !token.equals(Files.readString(ack))) {
+                if (System.nanoTime() >= deadline) throw new java.io.IOException("Checkpoint hook failed for PID " + pid);
+                Thread.sleep(5);
+            }
+        }
+    }
     public WasiPipe getChildOutputPipe(int pid) { return childOutputPipes.get(pid); }
     public WasiPipe getChildInputPipe(int pid)  { return childInputPipes.get(pid); }
 
@@ -148,6 +217,7 @@ public class ProcessManager {
 
     private void reap(int pid) {
         processes.remove(pid);
+        binaryPaths.remove(pid);
         childOutputPipes.remove(pid);
         childInputPipes.remove(pid);
     }
@@ -165,6 +235,7 @@ public class ProcessManager {
 
         int code = entry.exitCode != null ? entry.exitCode : -1;
         processes.remove(pid);
+        binaryPaths.remove(pid);
         childOutputPipes.remove(pid);
         childInputPipes.remove(pid);
         return code;

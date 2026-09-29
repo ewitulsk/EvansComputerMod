@@ -60,6 +60,8 @@ screen_set_pixel_format  = { params = ["i32"],                          results 
 open_visual_editor       = { params = [],                               results = [] }
 
 [exports]
+snapshot_state = { params = [], results = ["i32"], doc = "Capture the portable job manifest at a worker boundary" }
+restore_state = { params = [], results = ["i32"], doc = "Cold restart jobs from the portable manifest" }
 memory                   = { kind = "memory" }
 main                     = { params = [],                               results = [],      doc = "Boot. Called once, before the worker loop starts" }
 on_input                 = { params = ["i32", "i32"],                   results = [],      doc = "(ptr in input region, len) keyboard bytes" }

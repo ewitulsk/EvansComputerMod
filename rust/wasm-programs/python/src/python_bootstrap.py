@@ -122,3 +122,58 @@ sys.stderr = _TerminalWriter()
 def _shell_input(prompt=""):
     return _terminal_module.input(prompt)
 builtins.input = _shell_input
+
+# JSON is provided by the native interpreter host rather than a full stdlib install.
+_json_module = ModuleType('json')
+_json_module.loads = _terminal_module.json_loads
+_json_module.dumps = _terminal_module.json_dumps
+sys.modules['json'] = _json_module
+
+# Cooperative application checkpoints. State is JSON; hooks must perform disk-only work.
+_checkpoint_module = ModuleType('checkpoint')
+exec(compile(r"""
+import json
+import shell
+_provider = None
+_name = None
+_pid = shell.getenv('ECM_PID') or '0'
+now = shell.monotonic
+_seen = None
+
+def load(name, default=None):
+    if not name or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in name):
+        raise ValueError('Checkpoint name must contain letters, digits, underscores or hyphens')
+    text = shell.read_file('/.ecm/checkpoints/' + name + '.json')
+    return json.loads(text) if text is not None else default
+
+def register(name, provider):
+    global _provider, _name
+    load(name)
+    _name, _provider = name, provider
+    if not shell.write_file('/.ecm/hooks/' + _pid, name):
+        raise OSError('Cannot register checkpoint hook')
+
+def save():
+    if _provider is None:
+        raise RuntimeError('Register a checkpoint provider first')
+    data = json.dumps(_provider())
+    if not shell.write_file('/.ecm/checkpoints/' + _name + '.json', data):
+        raise OSError('Cannot save checkpoint')
+
+def poll():
+    global _seen
+    request = shell.read_file('/.ecm/checkpoint-request')
+    if request and request != _seen:
+        save()
+        if not shell.write_file('/.ecm/acks/' + _pid, request):
+            raise OSError('Cannot acknowledge checkpoint')
+        _seen = request
+
+def sleep(seconds):
+    end = now() + max(0.0, seconds)
+    while now() < end:
+        poll()
+        shell.sleep(min(0.02, max(0.0, end - now())))
+    poll()
+""", '<checkpoint>', 'exec'), _checkpoint_module.__dict__)
+sys.modules['checkpoint'] = _checkpoint_module

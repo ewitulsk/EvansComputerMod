@@ -10,10 +10,16 @@ import java.nio.file.Path;
 public class VfsFileFd implements WasiFileDescriptor {
 
     private final RandomAccessFile raf;
+    private final com.example.evanscomputermod.computer.ComputerDisk disk;
     private final boolean readable;
     private final boolean writable;
 
     public VfsFileFd(Path path, boolean readable, boolean writable, boolean append) throws IOException {
+        this(path, readable, writable, append, com.example.evanscomputermod.computer.ComputerDisk.forFile(path));
+    }
+    public VfsFileFd(Path path, boolean readable, boolean writable, boolean append,
+                     com.example.evanscomputermod.computer.ComputerDisk disk) throws IOException {
+        this.disk = disk;
         String mode = writable ? "rw" : "r";
         this.raf = new RandomAccessFile(path.toFile(), mode);
         this.readable = readable;
@@ -33,7 +39,7 @@ public class VfsFileFd implements WasiFileDescriptor {
     @Override
     public int write(byte[] data, int offset, int length) throws IOException {
         if (!writable) return -1;
-        raf.write(data, offset, length);
+        disk.mutate(() -> { raf.write(data, offset, length); return null; });
         return length;
     }
 
@@ -49,8 +55,7 @@ public class VfsFileFd implements WasiFileDescriptor {
     public boolean isWritable() { return writable; }
 
     public void truncate() throws IOException {
-        raf.setLength(0);
-        raf.seek(0);
+        disk.mutate(() -> { raf.setLength(0); raf.seek(0); return null; });
     }
 
     public long seek(long offset, int whence) throws IOException {

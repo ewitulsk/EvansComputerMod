@@ -2,13 +2,15 @@
 
 ## Outcome and scope
 
+**Implementation update, 2026-09-29:** phases 2–4 are implemented on the local `feature/portable-computer-images` branch, with the companion Structure Lab work on `feature/computer-vehicle-demo`. Phase 5 is excluded. The milestone 1 section below records the original prototype, not the current storage or module behavior. See [portable-computers.md](portable-computers.md) for the current format, replay/checkpoint contract and server settings. Verification receipts are in Structure Lab's `artifacts/computer-rover/`; acceptance coverage is recorded below.
+
 A vehicle or building carries its computers' writable files, display, redstone settings and intended boot behavior in block-entity NBT. Placing a structure should require no manual file copying or opening a terminal. Target the installed Create 6.0.10 / Aeronautics 1.3.2 / Sable 2.0.5 stack on Minecraft 1.21.1 first; keep the shared 26.1 terminal serialization compiling.
 
 Restarting a controller from its saved data is feasible today. Resuming an arbitrary Python/WASM program at its exact instruction, including its thread stack and open sockets, is a separate research project. Do not advertise full execution snapshots until that exists.
 
 The attached proposal correctly identifies the external `computer-data/<uuid>` directory and copied UUIDs as blockers. The current local branch additionally has programmable Create links and live Sable handoff hooks. Preserve that handoff: assembly should transfer the existing instance, without replaying startup or restoring an older disk over a live program.
 
-## Milestone 1 — local prototype implemented here
+## Milestone 1 — original prototype (superseded by phases 2–4)
 
 - Terminal NBT adds `imageVersion=1`, `diskImage` (ZIP byte array), `imageBinding` and `startupCommand`; existing `wasRunning`, framebuffer, WASM selection, redstone and module serialization remain.
 - Save the writable root; bundled `/bin` stays supplied by the installed mod. Restore before constructing the WASM instance, even for an off computer. The disk image replaces the cache, including deleted files. Legacy terminals without images retain the existing external disk behavior.
@@ -52,3 +54,15 @@ Snapshot the event-driven kernel at an export boundary: memory, mutable globals,
 `MinecraftStructureInjector/examples/computer_rover.py` builds a small four-wheel Sable vehicle. Its NBT embeds `drive.py`; placement cold-boots the computer and runs it. The controller toggles a Create transmitter; its receiver changes a clutch, producing alternating measured stop and drive intervals. Save the body, remove it, and restore with a fresh computer UUID and disk. Verify file bytes, radio configuration, program startup, preserved NBT through Create's filter and measured body movement. Keep receipts and real screenshots under `artifacts/computer-rover/`.
 
 All development stays on local branches. No push, GitHub PR, launcher-profile install or public distribution is required for this milestone.
+
+## Phases 2–4 acceptance results
+
+| Phase | Implemented behavior | Verification |
+| --- | --- | --- |
+| 2 | World-scoped migration, persisted identity/claims, off/live Sable transactions, tracked/cached disk capture, metadata and portable paths, bundled binary hashes, visible image failures and configurable image/process/network limits | 21 Java tests for images, disk transactions/migration/cache, redirected descriptor lifetime and ownership/budgets; 1000 copy/delete ownership cycles; real duplicate NBT placements with 83,200 binary bytes and independent edits; unloaded claims preserved through server restart; changed bundled kernel rejected visibly |
+| 3 | Kernel foreground/background job manifests with raw quoted commands, cwd/environment, real pipes/redirection, once-only readiness replay, finite commands vs boot services, Python cooperative checkpoints with paused durations | 38 kernel tests, including quoted pipeline/multiple background jobs, completed-job removal, malformed/repeated restore and failed partial pipeline cleanup; live saved controller cold-placed with blank startup; phase/timer preserved; missing interface delayed replay; busy checkpoint rejected without replacing the prior image; finite commands remained completed after server restart |
+| 4 | Native Create material requirements and safe module NBT; native contraption transport tokens; hot Sable instance handoff; local-side mirror/rotation mapping; server import policy | Native survival cannon blocked on missing modules then consumed two cards and two modules; native creative packet and bearing assembly/disassembly preserved off/running identity; 12 vanilla template rotation/mirror combinations preserved logical `right`, redstone output and independent identities; native physics assembler retained the same hot instance through assembly/disassembly; Aero Toolgun printed a captured running rover with blank startup; server restart preserved identity, one worker and a fresh checkpoint acknowledgement |
+
+The live target is Minecraft 1.21.1, Create 6.0.10, Aeronautics 1.3.2 and Sable 2.0.5, tested in isolated Structure Lab worlds with the local Wasmtime sidecar. The shared 26.1 source compiles and its disk/ownership JUnit tests pass; Create/Aero native integration on 26.1 is not claimed. POSIX permission restoration is implemented but the live host here is Windows. The repeated paste/delete budget stress is an ownership-service test, not a large multiplayer load benchmark. Native creative placement invokes Create's server packet handler; client schematic-menu interaction is outside these receipts.
+
+The output demo includes `computer_rover.nbt`, `computer_rover_captured.nbt`, `computer_rover.excraft`, `rover-demo.png` and JSON measurement receipts. `motion.json` measures direct Sable assembly; `toolgun.json` measures the printed captured controller. Phase 5 instruction/stack/host-resource continuation remains unimplemented by design.

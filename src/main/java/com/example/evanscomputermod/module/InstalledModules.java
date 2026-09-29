@@ -37,7 +37,9 @@ public record InstalledModules(int bays, List<ItemStack> slots) {
     public InstalledModules {
         List<ItemStack> fixed = new ArrayList<>(ModuleBays.SLOTS);
         for (int i = 0; i < ModuleBays.SLOTS; i++) {
-            fixed.add(i < slots.size() ? slots.get(i).copy() : ItemStack.EMPTY);
+            ItemStack stack = i < slots.size() ? slots.get(i) : ItemStack.EMPTY;
+            fixed.add((bays & (1 << (i / 2))) != 0 && stack.getItem() instanceof com.example.evanscomputermod.api.module.IComputerModuleItem
+                    ? stack.copyWithCount(1) : ItemStack.EMPTY);
         }
         slots = Collections.unmodifiableList(fixed);
         bays &= 3;

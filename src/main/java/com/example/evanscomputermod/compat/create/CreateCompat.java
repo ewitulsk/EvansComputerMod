@@ -82,13 +82,23 @@ public final class CreateCompat {
     private static void onCommonSetup(FMLCommonSetupEvent event) {
         PeripheralTypes.register(RedstoneLinkPeripheral.TYPE, "Create Redstone Link (64 channels)", RedstoneLinkPeripheral.class);
         event.enqueueWork(() -> {
+            com.simibubi.create.api.schematic.requirement.SchematicRequirementRegistries.BLOCK_ENTITIES.register(
+                    com.example.evanscomputermod.block.ModBlockEntities.TERMINAL_BLOCK_ENTITY.get(), (be, state) -> {
+                        var modules = ((com.example.evanscomputermod.block.TerminalBlockEntity) be).getModuleBays().snapshot();
+                        var stacks = new java.util.ArrayList<net.minecraft.world.item.ItemStack>();
+                        int cards = Integer.bitCount(modules.bays());
+                        if (cards > 0) stacks.add(new net.minecraft.world.item.ItemStack(com.example.evanscomputermod.item.ModItems.MODULE_EXPANSION_CARD.get(), cards));
+                        for (var stack : modules.slots()) if (!stack.isEmpty()) stacks.add(stack.copyWithCount(1));
+                        return new com.simibubi.create.content.schematics.requirement.ItemRequirement(
+                                com.simibubi.create.content.schematics.requirement.ItemRequirement.ItemUseType.CONSUME, stacks);
+                    });
             com.simibubi.create.api.schematic.nbt.SafeNbtWriterRegistry.REGISTRY.register(
                     com.example.evanscomputermod.block.ModBlockEntities.TERMINAL_BLOCK_ENTITY.get(),
                     (be, tag, registries) -> {
                         var full = be.saveWithFullMetadata(registries);
-                        // Module inventory is deliberately excluded until cannon item accounting exists.
-                        for (String key : java.util.List.of("imageVersion", "diskImage", "startupCommand",
-                                "wasRunning", "wasmModule", "wasmFunction", "characterMode", "framebuffer", "redstoneOutput")) {
+                        // State is retained only alongside matching survival material requirements.
+                        for (String key : java.util.List.of("imageVersion", "diskImage", "startupCommand", "bootService",
+                                "imageFacing", "imageMirrored", "modules", "requiredPeripherals", "wasRunning", "wasmModule", "wasmFunction", "characterMode", "framebuffer", "redstoneOutput")) {
                             if (full.contains(key)) tag.put(key, full.get(key).copy());
                         }
                     });

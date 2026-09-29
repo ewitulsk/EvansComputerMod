@@ -34,8 +34,9 @@ public class EvansComputerMod {
     public static final String MODID = "evanscomputermod";
     public static final Logger LOGGER = LoggerFactory.getLogger(EvansComputerMod.class);
 
-    public EvansComputerMod(IEventBus modEventBus) {
+    public EvansComputerMod(IEventBus modEventBus, net.neoforged.fml.ModContainer container) {
         LOGGER.info("Initializing Evans Computer Mod");
+        container.registerConfig(net.neoforged.fml.config.ModConfig.Type.SERVER, com.example.evanscomputermod.computer.PortableConfig.SPEC);
 
         // Register blocks and block items
         ModBlocks.BLOCKS.register(modEventBus);
@@ -70,6 +71,10 @@ public class EvansComputerMod {
         // /ecm scenario: debug scenarios that run on the server tick.
         NeoForge.EVENT_BUS.addListener(com.example.evanscomputermod.command.ScenarioCommand::onServerTick);
         NeoForge.EVENT_BUS.addListener(com.example.evanscomputermod.command.ScenarioCommand::onServerStopping);
+
+        //? if <=1.21.1 {
+        NeoForge.EVENT_BUS.addListener(com.example.evanscomputermod.sable.SableAssemblyHooks::tick);
+        //?}
 
         // Common setup: bind the WASM runtime
         modEventBus.addListener(this::onCommonSetup);
@@ -169,6 +174,7 @@ public class EvansComputerMod {
         LOGGER.info("Cable network manager stopped");
 
         NetworkHub.shutdown();
+        com.example.evanscomputermod.computer.ComputerDisk.closeAll();
         LOGGER.info("Network hub stopped");
     }
 

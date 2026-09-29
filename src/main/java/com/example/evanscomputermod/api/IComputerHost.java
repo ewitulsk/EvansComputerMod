@@ -15,6 +15,14 @@ public interface IComputerHost {
     /** Persistent identity used for file storage and computer lookup. */
     UUID getComputerId();
 
+    default java.nio.file.Path getStoragePath() {
+        MinecraftServer server = getServer();
+        return server == null ? java.nio.file.Path.of("computer-data", getComputerId().toString())
+                : server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                    .resolve("computer-data").resolve(getComputerId().toString());
+    }
+    default boolean allowsNetworking() { return true; }
+
     /** Access to the Minecraft server for scheduling work on the main thread. */
     @Nullable
     MinecraftServer getServer();

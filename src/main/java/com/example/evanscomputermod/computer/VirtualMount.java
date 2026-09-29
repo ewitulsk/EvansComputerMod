@@ -86,6 +86,11 @@ public class VirtualMount {
             return null;
         }
 
+        Path check = resolved;
+        while (check != null && check.startsWith(realRoot)) {
+            if (Files.isSymbolicLink(check)) return null;
+            check = check.getParent();
+        }
         return resolved;
     }
 

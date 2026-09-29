@@ -112,3 +112,9 @@ pub extern "C" fn kernel_recover() {
     kcell::force_release();
     kcell::with(|k| k.recover(hal::now_ms()));
 }
+
+/// Portable cold-restart manifest, captured at a kernel worker boundary.
+#[unsafe(no_mangle)]
+pub extern "C" fn snapshot_state() -> i32 { kcell::with(|k| k.snapshot_state() as i32).unwrap_or(0) }
+#[unsafe(no_mangle)]
+pub extern "C" fn restore_state() -> i32 { kcell::with(|k| k.restore_state() as i32).unwrap_or(0) }

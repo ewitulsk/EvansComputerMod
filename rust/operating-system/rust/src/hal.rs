@@ -152,6 +152,9 @@ pub mod ffi {
         pub static NOW: RefCell<i64> = const { RefCell::new(0) };
         pub static FILES: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
         pub static SPAWNED: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+        pub static RUNNING: RefCell<bool> = const { RefCell::new(false) };
+        pub static FAIL_PATH: RefCell<Option<String>> = const { RefCell::new(None) };
+        pub static KILLED: RefCell<Vec<i32>> = const { RefCell::new(Vec::new()) };
         pub static TX: RefCell<Vec<(i32, Vec<u8>)>> = const { RefCell::new(Vec::new()) };
     }
 
@@ -174,12 +177,13 @@ pub mod ffi {
     pub unsafe fn net_set_link_state(_: i32, _: i32) -> i32 { 0 }
     pub unsafe fn net_get_link_state(_: i32) -> i32 { 1 }
     pub unsafe fn process_spawn(p: usize, l: i32, a: usize, al: i32, _: i32, _: i32, _: i32) -> i32 {
+        if FAIL_PATH.with(|v| v.borrow().as_deref()==Some(key(p,l).as_str())) { return -1; }
         SPAWNED.with(|v| { let mut v = v.borrow_mut(); v.push((key(p, l), key(a, al))); v.len() as i32 })
     }
-    pub unsafe fn process_try_wait(_: i32, c: usize) -> i32 { *(c as *mut i32) = 0; 1 }
+    pub unsafe fn process_try_wait(_: i32, c: usize) -> i32 { if RUNNING.with(|v| *v.borrow()) { 0 } else { *(c as *mut i32) = 0; 1 } }
     pub unsafe fn process_read_output(_: i32, _: usize, _: i32) -> i32 { 0 }
     pub unsafe fn process_write_input(_: i32, _: usize, l: i32) -> i32 { l }
-    pub unsafe fn process_kill(_: i32, _: i32) -> i32 { 0 }
+    pub unsafe fn process_kill(pid: i32, _: i32) -> i32 { KILLED.with(|k| k.borrow_mut().push(pid)); 0 }
     pub unsafe fn process_list(_: usize, _: i32) -> i32 { 0 }
     pub unsafe fn file_write(p: usize, l: i32, d: usize, dl: i32) -> i32 {
         FILES.with(|f| f.borrow_mut().insert(key(p, l), s(d, dl).to_vec())); dl
@@ -194,9 +198,9 @@ pub mod ffi {
     pub unsafe fn file_exists(p: usize, l: i32) -> i32 { FILES.with(|f| f.borrow().contains_key(&key(p, l)) as i32) }
     pub unsafe fn file_is_dir(_: usize, _: i32) -> i32 { 0 }
     pub unsafe fn file_list_dir(_: usize, _: i32, _: usize, _: i32) -> i32 { 0 }
-    pub unsafe fn fd_open(_: usize, _: i32, _: i32) -> i32 { -1 }
+    pub unsafe fn fd_open(_: usize, _: i32, _: i32) -> i32 { 90 }
     pub unsafe fn fd_close(_: i32) -> i32 { 0 }
-    pub unsafe fn pipe_create(_: usize, _: usize) -> i32 { -1 }
+    pub unsafe fn pipe_create(r: usize, w: usize) -> i32 { *(r as *mut i32) = 91; *(w as *mut i32) = 92; 0 }
     pub unsafe fn screen_is_attached() -> i32 { 0 }
     pub unsafe fn screen_get_gfx_width() -> i32 { 0 }
     pub unsafe fn screen_get_gfx_height() -> i32 { 0 }
@@ -442,3 +446,13 @@ fn host_getrandom(buf: &mut [u8]) -> Result<(), getrandom::Error> {
 }
 
 getrandom::register_custom_getrandom!(host_getrandom);
+
+// Native tests do not have a peripheral bridge. The host ABI exposes it for WASM only.
+#[cfg(test)]
+mod peripheral_test_bridge {
+    #[unsafe(no_mangle)] pub extern "C" fn periph_list(_: i32, _: i32) -> i32 { -1 }
+    #[unsafe(no_mangle)] pub extern "C" fn periph_methods(_: i32, _: i32, _: i32, _: i32) -> i32 { -1 }
+    #[unsafe(no_mangle)] pub extern "C" fn periph_call(_: i32, _: i32, _: i32, _: i32, _: i32, _: i32, _: i32, _: i32) -> i32 { -1 }
+    #[unsafe(no_mangle)] pub extern "C" fn periph_wait_event(_: i32, _: i32, _: i32, _: i32, _: i32) -> i32 { -1 }
+    #[unsafe(no_mangle)] pub extern "C" fn periph_take_pending(_: i32, _: i32) -> i32 { -1 }
+}

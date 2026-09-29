@@ -75,8 +75,10 @@ public final class SableAssemblyHooks {
             EvansComputerMod.LOGGER.info("[sable] terminal beforeMove {} -> {}: no source BE, skipping", oldPos, newPos);
             return;
         }
+        tbe.beginPortableMove(to, newPos);
         ComputerInstance live = tbe.getComputer();
         if (live == null) {
+            tbe.setTransferring(false);
             EvansComputerMod.LOGGER.info("[sable] terminal beforeMove {} -> {}: no live computer (wasRunning={})",
                     oldPos, newPos, tbe.getComputerId());
             return;
@@ -99,6 +101,7 @@ public final class SableAssemblyHooks {
             sweep();
             return;
         }
+        newBE.finishPortableMove();
         StashedTransfer stash = STASH.remove(newBE.getComputerId());
         if (stash == null) {
             EvansComputerMod.LOGGER.info("[sable] terminal afterMove {} -> {}: no stash for computer {}",
@@ -219,6 +222,7 @@ public final class SableAssemblyHooks {
 
     // ================== Stash GC ==================
 
+    public static void tick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) { sweep(); }
     private static void sweep() {
         long now = System.nanoTime();
         STASH.entrySet().removeIf(e -> {
@@ -226,7 +230,9 @@ public final class SableAssemblyHooks {
             StashedTransfer st = e.getValue();
             TerminalBlockEntity.TransferBundle b = st.bundle;
             if (b.computer != null) {
-                ComputerRegistry.unregister(st.computerId);
+                var host = b.computer.getHost();
+                ComputerRegistry.unregister(st.computerId, host);
+                if (host.getServer() != null) com.example.evanscomputermod.computer.ComputerWorldData.get(host.getServer()).stop(st.computerId);
                 try {
                     b.computer.interrupt();
                     b.computer.close();

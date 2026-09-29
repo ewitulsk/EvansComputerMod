@@ -8,10 +8,11 @@ name = "python"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = "1"
 ecm-host-abi = { workspace = true }
 
 # RustPython for embedded Python interpreter
-rustpython-vm = { version = "0.3", default-features = false, features = ["freeze-stdlib", "compiler"] }
+rustpython-vm = { version = "0.3", default-features = false, features = ["freeze-stdlib", "compiler", "serde"] }
 
 # Provide custom random for WASM
 getrandom = { version = "0.2", features = ["custom"] }

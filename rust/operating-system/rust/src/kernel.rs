@@ -101,6 +101,34 @@ impl Kernel {
         k
     }
 
+    pub fn snapshot_state(&mut self) -> bool {
+        self.pump_jobs(crate::hal::now_ms());
+        let manifest = serde_json::json!({"version": 1, "cwd": self.shell.cwd,
+            "environment": self.shell.environment, "jobs": self.jobs.resume_jobs()});
+        serde_json::to_vec(&manifest).ok().is_some_and(|bytes| crate::fs::write(".ecm/runtime.json", &bytes))
+    }
+
+    pub fn restore_state(&mut self) -> bool {
+        #[derive(serde::Deserialize)]
+        struct Manifest { version: u32, cwd: String, environment: std::collections::BTreeMap<String, String>, jobs: Vec<crate::jobs::ResumeJob> }
+        let Some(bytes) = crate::hal::file::read(".ecm/runtime.json") else { return false };
+        let Ok(manifest) = serde_json::from_slice::<Manifest>(&bytes) else { return false };
+        if manifest.version != 1 || manifest.jobs.len() > 64 || self.jobs.any_running() { return false; }
+        for job in manifest.jobs {
+            self.shell.cwd = job.cwd;
+            self.shell.environment = job.environment;
+            let command = job.command.trim();
+            let command = if crate::parse::parse_pipeline(command).background { command.strip_suffix('&').unwrap_or(command).trim_end() } else { command };
+            let command = if job.background { format!("{} &", command) } else { command.to_string() };
+            let before = self.jobs.resume_jobs().len();
+            self.run_line(&command, crate::hal::now_ms());
+            if self.jobs.resume_jobs().len() != before + 1 { self.jobs.kill_all(); return false; }
+        }
+        self.shell.cwd = manifest.cwd;
+        self.shell.environment = manifest.environment;
+        true
+    }
+
     fn prompt(&mut self) {
         for n in self.jobs.take_notices() {
             self.con.println(&n);
@@ -161,14 +189,16 @@ impl Kernel {
         }
         match self.shell.execute(line, &mut self.con) {
             Outcome::Done => {}
-            Outcome::Foreground(pids, desc) => {
-                self.jobs.start_foreground(pids, desc);
+            Outcome::Foreground(pids, _) => {
+                self.jobs.start_foreground(pids, line.to_string());
+                self.jobs.configure_latest(&self.shell.cwd, &self.shell.environment);
                 self.ui = Ui::Program;
                 return; // prompt when the job ends
             }
-            Outcome::Background(pids, desc) => {
+            Outcome::Background(pids, _) => {
                 let first = pids[0];
-                let id = self.jobs.start_background(pids, desc);
+                let id = self.jobs.start_background(pids, line.to_string());
+                self.jobs.configure_latest(&self.shell.cwd, &self.shell.environment);
                 self.con.println(&format!("[{}] {}", id, first));
             }
             Outcome::Resume(spec) => {
@@ -453,5 +483,49 @@ impl Kernel {
         self.con.println("");
         self.con.println("^T - Program terminated");
         self.prompt();
+    }
+}
+
+#[cfg(test)]
+mod portable_tests {
+    use super::*;
+    use crate::hal::ffi;
+    #[test]
+    fn manifest_preserves_quoted_pipeline_jobs_and_launch_context() {
+        let _lock = crate::hal::test_lock();
+        ffi::FILES.with(|f| { let mut f = f.borrow_mut(); f.clear(); f.insert("server-bin/echo.wasm".into(), vec![0]); f.insert("server-bin/uppercase.wasm".into(), vec![0]); });
+        ffi::SPAWNED.with(|s| s.borrow_mut().clear());
+        ffi::RUNNING.with(|v| *v.borrow_mut() = true);
+        let mut kernel = Kernel::boot(0);
+        kernel.shell.cwd = "scripts".into(); kernel.shell.environment.insert("MODE".into(), "drive carefully".into());
+        kernel.run_line("echo 'service one' &", 0);
+        kernel.run_line("echo 'service two' &", 0);
+        let command = "echo 'hello world' | uppercase > result.txt 2>&1";
+        kernel.run_line(command, 0);
+        assert!(kernel.snapshot_state());
+        let bytes = crate::hal::file::read(".ecm/runtime.json").unwrap();
+        let manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(manifest["jobs"].as_array().unwrap().len(), 3);
+        assert_eq!(manifest["jobs"][2]["command"], command);
+        assert_eq!(manifest["jobs"][2]["cwd"], "scripts");
+        assert_eq!(manifest["jobs"][2]["environment"]["MODE"], "drive carefully");
+        let mut restored = Kernel::boot(0);
+        assert!(restored.restore_state()); assert!(restored.jobs.has_foreground());
+        assert_eq!(restored.jobs.resume_jobs().len(), 3);
+        assert!(!restored.restore_state()); // Cannot duplicate a running instance.
+        ffi::RUNNING.with(|v| *v.borrow_mut() = false);
+    }
+    #[test]
+    fn completed_jobs_are_removed_and_empty_manifest_does_not_launch() {
+        let _lock = crate::hal::test_lock();
+        ffi::RUNNING.with(|v| *v.borrow_mut() = false);
+        ffi::FILES.with(|f| { let mut f = f.borrow_mut(); f.clear(); f.insert("server-bin/echo.wasm".into(), vec![0]); });
+        let mut kernel = Kernel::boot(0); kernel.run_line("echo done", 0);
+        assert!(kernel.snapshot_state()); assert!(kernel.jobs.resume_jobs().is_empty());
+        ffi::SPAWNED.with(|s| s.borrow_mut().clear());
+        let mut restored = Kernel::boot(0); assert!(restored.restore_state());
+        ffi::SPAWNED.with(|s| assert!(s.borrow().is_empty()));
+        crate::fs::write(".ecm/runtime.json", b"{\"version\":9,\"cwd\":\"\",\"environment\":{},\"jobs\":[]}");
+        assert!(!restored.restore_state());
     }
 }

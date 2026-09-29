@@ -38,6 +38,7 @@ public final class ModuleInteraction {
         Direction facing = state.getValue(TerminalBlock.FACING);
         int bay = ModuleBays.bayOnFace(facing, hit.getDirection());
         if (bay < 0) return -1;
+        if (state.getValue(TerminalBlock.MIRRORED)) bay ^= 1;
         double y = hit.getLocation().y - pos.getY();
         return bay * 2 + (y >= 0.5 ? 0 : 1); // _1 is the upper slot
     }
@@ -50,7 +51,9 @@ public final class ModuleInteraction {
         Direction facing = state.getValue(TerminalBlock.FACING);
 
         if (stack.is(ModItems.MODULE_EXPANSION_CARD.get())) {
-            int bay = bays.installCard(ModuleBays.bayOnFace(facing, hit.getDirection()));
+            int preferred = ModuleBays.bayOnFace(facing, hit.getDirection());
+            if (preferred >= 0 && state.getValue(TerminalBlock.MIRRORED)) preferred ^= 1;
+            int bay = bays.installCard(preferred);
             if (bay < 0) {
                 tell(player, "message.evanscomputermod.bays_full");
                 return Result.HANDLED;

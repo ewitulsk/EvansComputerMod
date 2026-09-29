@@ -37,11 +37,12 @@ pub enum SwitchCmd {
 
 pub struct Shell {
     pub cwd: String,
+    pub environment: std::collections::BTreeMap<String, String>,
     /// Running over SSH: no local-only commands (visual editor, graphics).
     pub remote: bool,
 }
 
-const BUILTINS: &[&str] = &["cd", "exit", "ps", "kill", "jobs", "fg", "bg", "visual", "gfxtest", "switch"];
+const BUILTINS: &[&str] = &["export", "unset", "cd", "exit", "ps", "kill", "jobs", "fg", "bg", "visual", "gfxtest", "switch"];
 
 pub fn is_builtin(cmd: &str) -> bool {
     BUILTINS.contains(&cmd)
@@ -55,11 +56,11 @@ const O_APPEND: i32 = 16;
 
 impl Shell {
     pub fn new() -> Self {
-        Self { cwd: String::new(), remote: false }
+        Self { cwd: String::new(), environment: Default::default(), remote: false }
     }
 
     pub fn new_remote() -> Self {
-        Self { cwd: String::new(), remote: true }
+        Self { cwd: String::new(), environment: Default::default(), remote: true }
     }
 
     pub fn prompt(&self) -> String {
@@ -92,6 +93,9 @@ impl Shell {
             return Outcome::Done;
         }
         let pipeline = parse::parse_pipeline(line);
+        if let Ok(context) = serde_json::to_vec(&serde_json::json!({"cwd": self.cwd, "environment": self.environment})) {
+            if !fs::write(".ecm/launch.json", &context) { con.println("Cannot save launch context."); return Outcome::Done; }
+        }
         let Some(first) = pipeline.stages.first() else { return Outcome::Done };
 
         if pipeline.stages.len() == 1 && is_builtin(&first.command) {
@@ -103,6 +107,11 @@ impl Shell {
 
     fn builtin(&mut self, cmd: &str, args: &[&str], con: &mut dyn Term) -> Outcome {
         match cmd {
+            "export" => {
+                for arg in args { if let Some((key, value)) = arg.split_once('=') { self.environment.insert(key.to_string(), value.to_string()); } }
+                return Outcome::Done;
+            }
+            "unset" => { for key in args { self.environment.remove(*key); } return Outcome::Done; }
             "exit" => return Outcome::Exit,
             "cd" => self.cd(args.first().copied().unwrap_or(""), con),
             "visual" if self.remote => con.println("visual: not available over SSH"),
@@ -232,6 +241,13 @@ impl Shell {
                 }
                 _ => -1,
             };
+            if (stage.stdin_redirect.is_some() && stdin < 0) || (stage.stdout_redirect.is_some() && stdout < 0)
+                || (matches!(stage.stderr_redirect, Some(Redirect::File { .. })) && stderr < 0) {
+                for pid in &pids { hal::proc::kill(*pid); }
+                for fd in opened.into_iter().filter(|&fd| fd >= 0) { hal::file::fd_close(fd); }
+                for (read, write) in pipes { hal::file::fd_close(read); hal::file::fd_close(write); }
+                con.println("Cannot open job redirection."); return Outcome::Done;
+            }
             let mut argv = paths[i].clone();
             for a in &stage.args {
                 argv.push('\n');
@@ -239,7 +255,13 @@ impl Shell {
             }
             match hal::proc::spawn(&paths[i], &argv, stdin, stdout, stderr) {
                 Some(pid) => pids.push(pid),
-                None => con.println(&format!("Failed to execute: {}", paths[i])),
+                None => {
+                    con.println(&format!("Failed to execute: {}", paths[i]));
+                    for pid in pids { hal::proc::kill(pid); }
+                    for fd in opened.into_iter().filter(|&fd| fd >= 0) { hal::file::fd_close(fd); }
+                    for (read, write) in pipes { hal::file::fd_close(read); hal::file::fd_close(write); }
+                    return Outcome::Done;
+                },
             }
         }
         // The children hold their own copies of redirect and pipe fds.
@@ -322,5 +344,16 @@ mod tests {
         assert_eq!(json_int("nothing", "pid"), None);
         assert_eq!(json_str("\"name\":\"ls\"", "name"), Some("ls"));
         assert_eq!(json_str("\"name\":\"unterminated", "name"), None);
+    }
+    #[test]
+    fn failed_pipeline_stage_kills_previous_stages_and_creates_no_job() {
+        let _g = crate::hal::test_lock();
+        ffi::FILES.with(|f| { let mut f=f.borrow_mut(); f.insert("bin/first.wasm".into(), vec![0]); f.insert("bin/failed.wasm".into(), vec![0]); });
+        ffi::KILLED.with(|k| k.borrow_mut().clear());
+        ffi::FAIL_PATH.with(|p| *p.borrow_mut()=Some("bin/failed.wasm".into()));
+        let result=Shell::new().execute("first | failed", &mut Console::new());
+        ffi::FAIL_PATH.with(|p| *p.borrow_mut()=None);
+        assert!(matches!(result, Outcome::Done));
+        assert_eq!(ffi::KILLED.with(|k| k.borrow().len()), 1);
     }
 }
