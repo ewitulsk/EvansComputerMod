@@ -1382,6 +1382,13 @@ name = "ecm-net"
 version = "0.1.0"
 
 [[package]]
+name = "ecm-programs"
+version = "0.1.0"
+dependencies = [
+ "ecm-host-abi",
+]
+
+[[package]]
 name = "ecm-radio"
 version = "0.1.0"
 dependencies = [
@@ -2282,6 +2289,7 @@ dependencies = [
  "ecm-dsp",
  "ecm-host-abi",
  "ecm-lineedit",
+ "ecm-programs",
  "ecm-radio",
  "ecm-tel",
  "ecm-ui",
@@ -3112,6 +3120,7 @@ dependencies = [
  "ecm-dsp",
  "ecm-host-abi",
  "ecm-lineedit",
+ "ecm-programs",
  "ecm-radio",
  "ecm-tel",
  "ecm-ui",

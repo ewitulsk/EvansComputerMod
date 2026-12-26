@@ -34,5 +34,11 @@ public final class LuaTests {
     public static void lua_ui(GameTestHelper h) {
         TestDriver.scenario(h, NS, LuaScenarios.ALL.get("lua_ui"), true);
     }
+
+    /** Scripts that start, watch, answer and stop other programs, in Python and Lua. */
+    @GameTest(template = STRUCTURE, timeoutTicks = TestDriver.BACKSTOP_TICKS, batch = NS + ".programs")
+    public static void shell_programs(GameTestHelper h) {
+        TestDriver.scenario(h, NS, LuaScenarios.ALL.get("shell_programs"), true);
+    }
 }
 //?}

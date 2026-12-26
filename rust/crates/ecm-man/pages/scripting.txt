@@ -45,6 +45,10 @@ SHELL (ALSO TERMINAL)
       sleep(seconds)             wait
       read_file(p) write_file(p, s)   whole files
       file_exists(p) delete_file(p) file_size(p) list_files()
+      start(command)             run a command alongside; its id
+      running(id) output(id)     still going? what it printed
+      send(id, s) stop(id)       type at it; end it
+      run(command, timeout)      run it to its end; its output
       set_redstone(side, power)  redstone output, power 0-15
       get_redstone(side)         redstone input on a side
       get_all_redstone()         all six inputs

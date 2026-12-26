@@ -181,6 +181,47 @@ mod shell_module {
         crate::upload_blocking(&dir).map_err(|e| vm.new_os_error(format!("upload: {e}")))
     }
 
+    // ==================== Programs ====================
+
+    /// Start a shell command line ("video play /home/clip.mp4 --screen") and go on
+    /// without waiting for it. Returns its id; raises OSError if it can't start.
+    /// The program ends when this script does.
+    #[pyfunction]
+    fn start(command: PyStrRef, vm: &VirtualMachine) -> rustpython_vm::PyResult<i32> {
+        ecm_programs::start(command.as_str()).map_err(|e| vm.new_os_error(format!("start: {e}")))
+    }
+
+    /// Is a started program still running?
+    #[pyfunction]
+    fn running(id: i32) -> bool {
+        ecm_programs::running(id)
+    }
+
+    /// What a started program printed since the last call ("" when nothing new).
+    #[pyfunction]
+    fn output(id: i32) -> String {
+        ecm_programs::output(id)
+    }
+
+    /// Type text at a started program ("\n" is Enter). False when it isn't running.
+    #[pyfunction]
+    fn send(id: i32, text: PyStrRef) -> bool {
+        ecm_programs::send(id, text.as_str().as_bytes())
+    }
+
+    /// Kill a started program and forget it. False when there is no such program.
+    #[pyfunction]
+    fn stop(id: i32) -> bool {
+        ecm_programs::stop(id)
+    }
+
+    /// Run a shell command line to its end and return what it printed. With a
+    /// timeout in seconds, a slower program is killed and OSError raised.
+    #[pyfunction]
+    fn run(command: PyStrRef, timeout: OptionalArg<f64>, vm: &VirtualMachine) -> rustpython_vm::PyResult<String> {
+        ecm_programs::run(command.as_str(), timeout.into_option()).map_err(|e| vm.new_os_error(format!("run: {e}")))
+    }
+
     // ==================== Redstone Functions ====================
 
     /// Side constants

@@ -1,0 +1,12 @@
+[package]
+name = "ecm-programs"
+version = "0.1.0"
+edition = "2021"
+description = "Programs started by a program, for the `shell` module of Python and Lua: start, running, output, send, stop, run over the kernel's command sessions."
+
+[lib]
+name = "ecm_programs"
+doctest = false
+
+[dependencies]
+ecm-host-abi = { workspace = true }

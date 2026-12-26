@@ -134,6 +134,31 @@ fn shell_module(lua: &Lua) -> mlua::Result<Table> {
         lua.create_sequence_from(all.lines().filter(|l| !l.is_empty()).map(str::to_owned))
     })?)?;
 
+    // Programs. start(command) -> id, or nil, reason: runs a shell command line
+    // without waiting; it ends when this script does.
+    m.set("start", lua.create_function(|_, command: String| {
+        Ok(match ecm_programs::start(&command) {
+            Ok(id) => (Some(id), None),
+            Err(e) => (None, Some(format!("start: {e}"))),
+        })
+    })?)?;
+    m.set("running", lua.create_function(|_, id: i32| Ok(ecm_programs::running(id)))?)?;
+    // What the program printed since the last call ("" when nothing new).
+    m.set("output", lua.create_function(|_, id: i32| Ok(ecm_programs::output(id)))?)?;
+    // Type text at the program ("\n" is Enter).
+    m.set("send", lua.create_function(|_, (id, text): (i32, LuaString)| {
+        Ok(ecm_programs::send(id, &text.as_bytes()))
+    })?)?;
+    // Kill the program and forget it.
+    m.set("stop", lua.create_function(|_, id: i32| Ok(ecm_programs::stop(id)))?)?;
+    // run(command [, timeout]) -> what it printed, or nil, reason.
+    m.set("run", lua.create_function(|_, (command, timeout): (String, Option<f64>)| {
+        Ok(match ecm_programs::run(&command, timeout) {
+            Ok(text) => (Some(text), None),
+            Err(e) => (None, Some(format!("run: {e}"))),
+        })
+    })?)?;
+
     // Redstone, by side: shell.DOWN, UP, FRONT, BACK, LEFT, RIGHT.
     for (i, side) in ["DOWN", "UP", "FRONT", "BACK", "LEFT", "RIGHT"].iter().enumerate() {
         m.set(*side, i as i32)?;
