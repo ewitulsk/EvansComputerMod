@@ -488,6 +488,7 @@ local events = {
 }
 package.loaded._peripheral = {
   list = function() return devices end,
+  types = function() local t = {} for i, d in ipairs(devices) do t[i] = {d[1], {d[2]}} end return t end,
   methods = function(name)
     local t = type_of(name)
     if not t then return false, "no peripheral '" .. name .. "'" end
@@ -747,6 +748,7 @@ local function type_of(name)
 end
 package.loaded._peripheral = {
   list = function() return devices end,
+  types = function() local t = {} for i, d in ipairs(devices) do t[i] = {d[1], {d[2]}} end return t end,
   methods = function(name)
     local t = type_of(name)
     if not t then return false, "no peripheral '" .. name .. "'" end
@@ -1164,6 +1166,121 @@ fn lua_offers_every_python_module_and_name() {
     );
 }
 
+/// The bundled libraries: the same modules, classes and methods in both.
+#[test]
+fn lua_and_python_bundle_the_same_libraries() {
+    let py = std::fs::read_to_string(format!("{}/../python/src/libraries.rs", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let l = lua();
+    run(&l, FAKE_PERIPHERALS_CC);
+    let mut classes = 0;
+    for (name, _) in LIBRARIES {
+        assert!(py.contains(&format!("(\"{name}\", ")), "Python has no library {name}");
+        if !name.contains('.') {
+            continue;
+        }
+        let src = std::fs::read_to_string(format!("{}/../python/src/{}.py", env!("CARGO_MANIFEST_DIR"), name.replace('.', "/"))).unwrap();
+        let class: Table = l.load(format!("return require('{name}')")).eval().unwrap();
+        for method in src.lines().filter_map(|l| l.strip_prefix("    def ")).map(|l| l.split('(').next().unwrap()) {
+            assert!(class.get::<mlua::Function>(method).is_ok(), "{name} in Lua has no {method}");
+        }
+        classes += 1;
+    }
+    assert_eq!(py.matches("    (\"cc").count(), LIBRARIES.len(), "Lua is missing one of Python's libraries");
+    assert_eq!(classes, 5);
+}
+
+/// A ComputerCraft monitor and wired modem, and our Speaker.
+const FAKE_PERIPHERALS_CC: &str = r##"
+calls, events = {}, {}
+devices = {
+  left = {{"speaker"}, {"get_info", "stop"}},
+  right = {{"modem", "peripheral_hub"}, {"open", "transmit", "isWireless"}},
+  monitor_0 = {{"monitor"}, {"setTextScale", "getSize", "write", "blit"}},
+}
+local order = {"left", "right", "monitor_0"}
+package.loaded._peripheral = {
+  list = function() local t = {} for _, n in ipairs(order) do if devices[n] then t[#t + 1] = {n, devices[n][1][1]} end end return t end,
+  types = function() local t = {} for _, n in ipairs(order) do if devices[n] then t[#t + 1] = {n, devices[n][1]} end end return t end,
+  methods = function(n) if not devices[n] then return false, "no peripheral named '" .. n .. "'" end return true, devices[n][1][1], devices[n][2] end,
+  call = function(n, method, ...)
+    calls[#calls + 1] = {n, method, select("#", ...), ...}
+    local plain = method:gsub("_", ""):lower()
+    for _, m in ipairs(devices[n][2]) do
+      if m:gsub("_", ""):lower() == plain then
+        if plain == "getsize" then return true, 7, 5 end
+        return true
+      end
+    end
+    return false, devices[n][1][1] .. " has no method '" .. method .. "'"
+  end,
+  wait_event = function() local e = table.remove(events, 1) if e then return table.unpack(e) end end,
+}
+"##;
+
+#[test]
+fn lua_types_several_results_and_the_cc_library() {
+    let l = lua();
+    run(&l, FAKE_PERIPHERALS_CC);
+    run(
+        &l,
+        r##"
+assert(peripheral.get_types("right")[2] == "peripheral_hub" and peripheral.get_types("top") == nil)
+assert(peripheral.has_type("right", "peripheral_hub") and not peripheral.has_type("left", "peripheral_hub"))
+assert(peripheral.find("peripheral_hub").name == "right" and peripheral.find("printer") == nil)
+local p = peripheral.find("monitor")
+local w, h = p.getSize()
+assert(w == 7 and h == 5 and select("#", p:get_size()) == 2 and select("#", peripheral.call("monitor_0", "write", "x")) == 0)
+assert(p.nope == nil and p.set_text_scale ~= nil)
+-- A call without arguments passes none, with a dot or a colon.
+p.getSize() assert(calls[#calls][3] == 0)
+p:getSize() assert(calls[#calls][3] == 0)
+p.write(nil) assert(calls[#calls][3] == 1)
+local ok, e = pcall(p.call, "nope")
+assert(not ok and tostring(e):find("nope"), tostring(e))
+assert(peripheral.find("monitor", function(m) return m.name == "monitor_1" end) == nil)
+assert(#peripheral.find_all("monitor", function(m) return m.name == "monitor_0" end) == 1)
+
+local Monitor, Speaker = require("cc.monitor"), require("cc.speaker")
+assert(require("cc").monitor == Monitor and require("cc").nothing == nil)
+local m = Monitor.find()
+w, h = m:get_size()
+assert(m.name == "monitor_0" and w == 7 and h == 5)
+m:set_text_scale(0.5)
+local c = calls[#calls]
+assert(c[2] == "setTextScale" and c[3] == 1 and c[4] == 0.5)
+assert(select("#", m:getSize()) == 2 and select("#", m:call("getSize")) == 2 and m.nothing == nil)
+assert(Speaker.find() == nil and Monitor.wrap("left") == nil and Monitor.wrap("top") == nil)
+events = {{"monitor_touch", "monitor_9", 1, 1}, {"monitor_touch", "monitor_0", 3, 2}}
+local x, y = m:wait_touch(5)
+assert(x == 3 and y == 2 and m:wait_touch(0) == nil)
+events = {{"monitor_resize", "monitor_0"}}
+assert(m:wait_resize(1) == true and m:wait_resize(0) == false)
+ok, e = pcall(m.scroll, m, 1)
+assert(not ok and tostring(e):find("scroll"), tostring(e))
+-- nils at the end are left out.
+devices.left[2] = {"playNote", "playSound"}
+local s = Speaker.find()
+s:play_note("harp") assert(calls[#calls][3] == 1)
+s:play_note("harp", nil, 3) assert(calls[#calls][3] == 3 and calls[#calls][6] == 3)
+devices = {}
+assert(Monitor.find() == nil and #Monitor.find_all() == 0)
+"##,
+    );
+}
+
+/// The computer's own file wins over a bundled library.
+#[test]
+fn own_files_come_before_bundled_libraries() {
+    let l = lua();
+    run(&l, FAKE_PERIPHERALS_CC);
+    run(&l, r#"
+package.loaded.shell = { read_file = function(p) if p == "cc/monitor.lua" then return "return 'mine'" end end }
+assert(require("cc.monitor") == "mine" and type(require("cc.drive")) == "table")
+local ok, e = pcall(require, "cc.nothing")
+assert(not ok and tostring(e):find("no library 'cc.nothing'"), tostring(e))
+"#);
+}
+
 // ---------------------------------------------------------------- scenario scripts
 
 const SCENARIOS: &str = "../../../src/main/resources-mc1.21.1/evanscomputermod/scenarios/";
@@ -1189,6 +1306,7 @@ fn the_lua_modules_scenario_script_runs() {
         &l,
         r##"
 package.loaded._peripheral.list = function() return {{"left", "speaker"}} end
+package.loaded._peripheral.types = function() return {{"left", {"speaker"}}} end
 local real_open = io.open
 io.open = function(path, mode)
   if path == "/dev/audioctl" and mode == "rb" then

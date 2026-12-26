@@ -1,6 +1,6 @@
 -- Run once when the interpreter starts (lib.rs `install`), with the table of
--- Lua-source modules ({name = source}).
-local sources = ...
+-- Lua-source modules ({name = source}) and that of the bundled libraries.
+local sources, libraries = ...
 local preload = package.preload
 
 -- Lua 5.1 names that Lua 5.2 only keeps behind LUA_COMPAT_ALL (the vendored
@@ -19,8 +19,9 @@ end
 -- a/b.lua or a/b/init.lua, next to the running script or from the computer's
 -- root.
 local function read(path)
-  local ok, shell = pcall(require, "shell")
-  if ok and type(shell) == "table" then
+  -- Not require: that would come back here to look for shell.
+  local shell = package.loaded.shell
+  if type(shell) == "table" then
     return shell.read_file(path)
   end
   local f = io.open(path, "rb")
@@ -57,6 +58,13 @@ local function search(name)
   return table.concat(tried)
 end
 table.insert(package.searchers, 2, search)
+
+-- The libraries that come with the interpreter, after the computer's files.
+table.insert(package.searchers, 3, function(name)
+  local src = libraries[name]
+  if not src then return "\n\tno library '" .. name .. "'" end
+  return assert(load(src, "=" .. name))
+end)
 
 -- The modules are globals too, loaded on first use: `radio.tone(...)` works
 -- without a require.

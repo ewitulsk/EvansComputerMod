@@ -1,7 +1,7 @@
 //! `_peripheral` native module: thin bindings over `ecm_host_abi::peripheral`.
 //! The user-facing `peripheral` module (peripheral.py) is built on top of it.
 
-use ecm_host_abi::peripheral::{self as abi, Error, Value};
+use ecm_host_abi::peripheral::{self as abi, Error, Reply, Value};
 use rustpython_vm::{
     builtins::{PyBytes, PyDict, PyFloat, PyInt, PyList, PyStr, PyTuple},
     pymodule, AsObject, PyObjectRef, PyResult, VirtualMachine,
@@ -168,6 +168,20 @@ pub mod peripheral_native {
         Ok(vm.ctx.new_list(objs).into())
     }
 
+    /// [(name, [type, ...]), ...]: every type of every attached peripheral.
+    #[pyfunction]
+    fn types(vm: &VirtualMachine) -> PyResult<PyObjectRef> {
+        let items = abi::types().map_err(|e| host_error(e, vm))?;
+        let objs = items
+            .into_iter()
+            .map(|(n, types)| {
+                let types = types.into_iter().map(|t| vm.ctx.new_str(t).into()).collect();
+                vm.ctx.new_tuple(vec![vm.ctx.new_str(n).into(), vm.ctx.new_list(types).into()]).into()
+            })
+            .collect();
+        Ok(vm.ctx.new_list(objs).into())
+    }
+
     /// (ok, (type, [methods])) or (False, message).
     #[pyfunction]
     fn methods(name: rustpython_vm::builtins::PyStrRef, vm: &VirtualMachine) -> PyResult<PyObjectRef> {
@@ -184,7 +198,7 @@ pub mod peripheral_native {
         })
     }
 
-    /// (True, result) or (False, message).
+    /// (True, result) or (False, message); several results are a tuple.
     #[pyfunction]
     fn call(
         name: rustpython_vm::builtins::PyStrRef,
@@ -195,8 +209,17 @@ pub mod peripheral_native {
         let Value::List(args) = to_value(&args, vm, 0)? else {
             return Err(vm.new_type_error("call() arguments must be a list or tuple".to_owned()));
         };
-        Ok(match abi::call(name.as_str(), method.as_str(), &args) {
-            Ok(v) => vm.ctx.new_tuple(vec![vm.ctx.new_bool(true).into(), to_py(v, vm)?]).into(),
+        Ok(match abi::call_reply(name.as_str(), method.as_str(), &args) {
+            Ok(reply) => {
+                let result = match reply {
+                    Reply::One(v) => to_py(v, vm)?,
+                    Reply::Many(values) => {
+                        let objs = values.into_iter().map(|v| to_py(v, vm)).collect::<PyResult<Vec<_>>>()?;
+                        vm.ctx.new_tuple(objs).into()
+                    }
+                };
+                vm.ctx.new_tuple(vec![vm.ctx.new_bool(true).into(), result]).into()
+            }
             Err(Error::Peripheral(msg)) => {
                 vm.ctx.new_tuple(vec![vm.ctx.new_bool(false).into(), vm.ctx.new_str(msg).into()]).into()
             }

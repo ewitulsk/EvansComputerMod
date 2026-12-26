@@ -1,0 +1,12 @@
+[package]
+name = "ecm-cc"
+version = "0.1.0"
+edition = "2021"
+description = "Typed APIs for ComputerCraft's peripherals (needs the CC:Tweaked mod installed to find any)"
+
+[lib]
+name = "ecm_cc"
+doctest = false
+
+[dependencies]
+ecm-peripheral = { workspace = true }

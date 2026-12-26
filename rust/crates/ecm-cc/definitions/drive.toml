@@ -1,0 +1,53 @@
+class = "Drive"
+types = ["drive"]
+requires = ["isDiskPresent", "ejectDisk"]
+doc = """
+A ComputerCraft Disk Drive: labels, disk numbers and music discs. Needs the CC:Tweaked mod.
+A floppy's files can't be read from an EvansComputerMod computer."""
+
+[[method]]
+name = "isDiskPresent"
+returns = "bool"
+
+[[method]]
+name = "getDiskLabel"
+returns = "str?"
+
+[[method]]
+name = "setDiskLabel"
+args = ["label: str?"]
+doc = "Name the disk; nothing removes its name."
+
+[[method]]
+name = "getDiskID"
+returns = "int?"
+doc = "The number of a floppy disk."
+
+[[method]]
+name = "hasAudio"
+returns = "bool"
+doc = "Whether it holds a music disc."
+
+[[method]]
+name = "getAudioTitle"
+returns = "any"
+doc = "The title of the music disc, false if the disk isn't one, nothing without a disk."
+
+[[method]]
+name = "playAudio"
+
+[[method]]
+name = "stopAudio"
+
+[[method]]
+name = "ejectDisk"
+
+[[event]]
+name = "disk"
+as = "wait_disk"
+doc = "Wait until a disk is put in."
+
+[[event]]
+name = "disk_eject"
+as = "wait_eject"
+doc = "Wait until the disk is taken out."

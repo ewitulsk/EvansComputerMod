@@ -13,6 +13,7 @@ A computer terminal mod featuring in-world terminals with WASM execution,
 file system access, peripherals and internal expansion modules
 (including a Create Redstone Link module when Create is installed),
 plus lidar sensors wired to a Wired Sensor Module (1.21.1).
+With CC:Tweaked installed (1.113.0 or newer, 1.21.1), its peripherals work too.
 '''
 
 [[dependencies.${mod_id}]]
@@ -42,6 +43,15 @@ side = "BOTH"
 modId = "create"
 type = "optional"
 versionRange = "[6.0.10,)"
+ordering = "AFTER"
+side = "BOTH"
+
+# Optional: ComputerCraft's peripherals on our computers (docs/CC_PERIPHERALS.md).
+# No upper limit: a release that doesn't fit only switches the bridge off.
+[[dependencies.${mod_id}]]
+modId = "computercraft"
+type = "optional"
+versionRange = "[1.113.0,)"
 ordering = "AFTER"
 side = "BOTH"
 

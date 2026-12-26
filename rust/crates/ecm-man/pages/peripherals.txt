@@ -11,8 +11,12 @@ DESCRIPTION
     modules installed in its module bays. Programs (Python, Lua, ...)
     address a peripheral by its NAME.
 
-    With a name, shows that peripheral's type and the methods programs
-    can call on it, one per line.
+    With a name, shows that peripheral's types and the methods programs
+    can call on it, one per line, with what each takes and returns as far
+    as the peripheral says.
+
+    ComputerCraft's peripherals are listed too. They need the CC:Tweaked
+    mod installed.
 
     If nothing is attached it says so and reminds you how to add one:
     place a peripheral block next to the computer, or right-click the
@@ -23,4 +27,4 @@ EXAMPLES
       peripherals left
 
 SEE ALSO
-    beep, aplay, filesystem
+    peripheral, periphgen, beep, aplay, filesystem

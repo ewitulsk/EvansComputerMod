@@ -1,0 +1,47 @@
+class = "Printer"
+types = ["printer"]
+requires = ["newPage", "endPage", "getInkLevel"]
+doc = """
+A ComputerCraft Printer. Needs the CC:Tweaked mod.
+Start with new_page, write, then end_page. Columns and rows count from 1."""
+
+[[method]]
+name = "newPage"
+returns = "bool"
+doc = "Start a page; false without ink or paper."
+
+[[method]]
+name = "endPage"
+returns = "bool"
+doc = "Finish the page and put it in the output; false if there is no room."
+
+[[method]]
+name = "write"
+args = ["text: str"]
+doc = "Write at the cursor on the page."
+
+[[method]]
+name = "getCursorPos"
+returns = ["int", "int"]
+doc = "Column and row."
+
+[[method]]
+name = "setCursorPos"
+args = ["x: int", "y: int"]
+
+[[method]]
+name = "getPageSize"
+returns = ["int", "int"]
+doc = "Columns and rows of the page."
+
+[[method]]
+name = "setPageTitle"
+args = ["title: str?"]
+
+[[method]]
+name = "getInkLevel"
+returns = "int"
+
+[[method]]
+name = "getPaperLevel"
+returns = "int"

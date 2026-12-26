@@ -2002,6 +2002,8 @@ public class WasiFunctions {
     /** An error frame if the app may not use peripheral {@code name}, else null. */
     private static byte[] peripheralDenied(WasiState state, ChildHostBridge bridge, String name) {
         if (state.sandbox == null) return null;
+        String describe = com.example.evanscomputermod.computer.peripheral.PeripheralCatalog.DESCRIBE;
+        if (name.startsWith(describe)) name = name.substring(describe.length());
         String type = bridge.peripheralType(name);
         if (type == null) return null; // unknown name: the normal "no peripheral" error
         String perm = ProcessSandbox.peripheralPermission(type);

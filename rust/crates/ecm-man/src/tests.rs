@@ -1,7 +1,7 @@
 use super::*;
 
 /// Programs that are tests or internals, not commands a player looks up.
-const NO_PAGE: &[&str] = &["apptest", "crypto_test", "fd_test", "hello", "phonetest", "rng_test", "test-shell", "tty_test", "uppercase"];
+const NO_PAGE: &[&str] = &["apptest", "cc_test", "crypto_test", "fd_test", "hello", "phonetest", "rng_test", "test-shell", "tty_test", "uppercase"];
 
 #[test]
 fn every_page_is_well_formed_and_listed_once() {

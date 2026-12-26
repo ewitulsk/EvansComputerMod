@@ -56,7 +56,8 @@ public interface ProcessSandbox {
             case "framed_radio", "sim" -> "cellular";
             case "xbox_controller", "controller_receiver" -> "controller";
             case "microphone" -> "microphone";
-            default -> "peripherals:" + type;
+            // Other mods' type names (minecraft:chest, chatBox) in the characters a permission may have.
+            default -> "peripherals:" + type.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
         };
     }
 

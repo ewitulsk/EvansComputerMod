@@ -296,6 +296,7 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         if (!peripheralsStarted) {
             startPeripherals();
         }
+        peripheralHub.tick();
         moduleBays.tick();
         controllers.tick(System.currentTimeMillis());
         if (level instanceof ServerLevel sl) publishViewers(sl);

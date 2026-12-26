@@ -140,7 +140,8 @@ jobs:
             - In-world computer terminal block with 80x24 character display
             - WASM-based program execution
             - File system access per computer
-            - ComputerCraft peripheral integration
+            - Peripherals and expansion modules, from Python, Lua and Rust programs
+            - ComputerCraft peripherals (needs CC:Tweaked 1.113.0 or newer installed; optional)
             - Redstone output support
 
             ### Installation

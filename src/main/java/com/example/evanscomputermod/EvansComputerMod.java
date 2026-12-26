@@ -94,6 +94,10 @@ public class EvansComputerMod {
         if (net.neoforged.fml.ModList.get().isLoaded("create")) {
             com.example.evanscomputermod.compat.create.CreateCompat.register(modEventBus);
         }
+        // Optional CC:Tweaked integration: its peripherals work with our computers (docs/CC_PERIPHERALS.md).
+        if (net.neoforged.fml.ModList.get().isLoaded("computercraft")) {
+            com.example.evanscomputermod.compat.computercraft.CcCompat.register();
+        }
         // Lidar Sensor, Sensor Wire and the Wired Sensor Module.
         com.example.evanscomputermod.sensor.SensorContent.register(modEventBus);
         // Radio & Wireless (docs/radio/RADIO_WIRELESS_SPEC.md).

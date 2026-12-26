@@ -15,37 +15,105 @@ _original_import = builtins.__import__
 import shell as _terminal_module
 
 
+# Libraries that come with the interpreter ({module: source}, packages without
+# a dot); the computer's own files win over them.
+import _libraries
+_library_sources = _libraries.sources()
+
+# Names of the modules loaded from here, as opposed to Python's own.
+_ours = set()
+
+
+def _find_source(fullname):
+    """(path, source or None to read the file, is a package) of a module on the
+    computer or in the bundled libraries, or None."""
+    base = fullname.replace('.', '/')
+    if _terminal_module.file_exists(base + '.py'):
+        return base + '.py', None, False
+    if _terminal_module.file_exists(base + '/__init__.py'):
+        return base + '/__init__.py', None, True
+    if fullname in _library_sources:
+        return '<' + fullname + '>', _library_sources[fullname], '.' not in fullname
+    return None
+
+
+def _load(fullname):
+    """The module `fullname` (with its parent packages), or None if it is not ours."""
+    if fullname in sys.modules:
+        return sys.modules[fullname]
+    found = _find_source(fullname)
+    if found is None:
+        return None
+    parent_name, _, leaf = fullname.rpartition('.')
+    parent = None
+    if parent_name:
+        parent = _load(parent_name)
+        if parent is None:
+            parent = _namespace(parent_name)
+        # The package's __init__ may have imported it already.
+        if fullname in sys.modules:
+            return sys.modules[fullname]
+    module = _load_virtual_module(fullname, *found)
+    if parent is not None:
+        setattr(parent, leaf, module)
+    return module
+
+
+def _namespace(name):
+    """A plain folder of modules, without an __init__.py."""
+    module = sys.modules[name] = ModuleType(name)
+    module.__path__ = [name.replace('.', '/')]
+    module.__package__ = name
+    _ours.add(name)
+    above = name.rpartition('.')
+    if above[0]:
+        setattr(_load(above[0]) or _namespace(above[0]), above[2], module)
+    return module
+
+
 def _virtual_fs_import(name, globals=None, locals=None, fromlist=(), level=0):
     """Custom __import__ that checks virtual filesystem first."""
 
-    # For relative imports or already-loaded modules, use original import
-    if level > 0 or name in sys.modules:
+    if level > 0:
+        # from . import x, inside one of our packages.
+        package = (globals or {}).get('__package__') or ''
+        if package not in _ours:
+            return _original_import(name, globals, locals, fromlist, level)
+        parts = package.split('.')
+        if level > len(parts):
+            raise ImportError("attempted relative import beyond top-level package")
+        base = '.'.join(parts[:len(parts) - level + 1])
+        full = base + '.' + name if name else base
+        module = _load(full)
+        if module is None:
+            raise ModuleNotFoundError("No module named '" + full + "'")
+        return _with_submodules(module, full, fromlist) if fromlist else module
+
+    if name in sys.modules and name not in _ours:
         return _original_import(name, globals, locals, fromlist, level)
-
-    # Check if module exists in virtual filesystem
-    module_file = name.replace('.', '/') + '.py'
-    if _terminal_module.file_exists(module_file):
-        # Load from virtual filesystem
-        return _load_virtual_module(name, module_file, False)
-
-    # Check for package
-    package_init = name.replace('.', '/') + '/__init__.py'
-    if _terminal_module.file_exists(package_init):
-        return _load_virtual_module(name, package_init, True)
-
-    # Fall back to original import
-    return _original_import(name, globals, locals, fromlist, level)
+    module = _load(name)
+    if module is None:
+        return _original_import(name, globals, locals, fromlist, level)
+    if fromlist:
+        return _with_submodules(module, name, fromlist)
+    # `import a.b` binds a.
+    return sys.modules[name.partition('.')[0]]
 
 
-def _load_virtual_module(fullname, filepath, is_package):
-    """Load a module from the virtual filesystem."""
+def _with_submodules(module, name, fromlist):
+    """`from package import submodule` loads the submodule."""
+    if hasattr(module, '__path__'):
+        for item in fromlist:
+            if item != '*' and not hasattr(module, item):
+                _load(name + '.' + item)
+    return module
 
-    # Return cached module if already loaded
-    if fullname in sys.modules:
-        return sys.modules[fullname]
 
-    # Read source code
-    source = _terminal_module.read_file(filepath)
+def _load_virtual_module(fullname, filepath, source, is_package):
+    """Load a module from the virtual filesystem or a bundled library."""
+
+    if source is None:
+        source = _terminal_module.read_file(filepath)
     if source is None:
         raise ImportError("Cannot read " + filepath)
 
@@ -55,15 +123,14 @@ def _load_virtual_module(fullname, filepath, is_package):
     module.__name__ = fullname
 
     if is_package:
-        idx = filepath.rfind('/')
-        module.__path__ = [filepath[:idx] if idx >= 0 else '']
+        module.__path__ = [fullname.replace('.', '/')]
         module.__package__ = fullname
     else:
-        idx = fullname.rfind('.')
-        module.__package__ = fullname[:idx] if idx >= 0 else ''
+        module.__package__ = fullname.rpartition('.')[0]
 
     # Register before executing (handles circular imports)
     sys.modules[fullname] = module
+    _ours.add(fullname)
 
     # Compile and execute
     try:
@@ -71,6 +138,7 @@ def _load_virtual_module(fullname, filepath, is_package):
         exec(code, module.__dict__)
     except:
         del sys.modules[fullname]
+        _ours.discard(fullname)
         raise
 
     return module

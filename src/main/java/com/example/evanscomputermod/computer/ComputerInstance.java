@@ -3402,10 +3402,12 @@ public class ComputerInstance implements AutoCloseable {
     public byte[] bridgePeripheralMethods(String name) {
         IComputerHost h = host;
         var hub = h != null ? h.getPeripheralHub() : null;
+        if (hub != null) return hub.methods(name);
         if (com.example.evanscomputermod.computer.peripheral.PeripheralCatalog.NAME.equals(name)) {
             return com.example.evanscomputermod.computer.peripheral.PeripheralCatalog.encoded();
         }
-        return hub != null ? hub.methods(name)
+        return com.example.evanscomputermod.computer.peripheral.PeripheralCatalog.TYPES.equals(name)
+                ? com.example.evanscomputermod.computer.peripheral.PeripheralValues.ok(java.util.List.of())
                 : com.example.evanscomputermod.computer.peripheral.PeripheralValues.error("no peripheral named '" + name + "'");
     }
 

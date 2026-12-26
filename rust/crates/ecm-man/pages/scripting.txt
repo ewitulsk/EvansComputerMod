@@ -79,7 +79,8 @@ PERIPHERAL
       call(name, method, args...)
       pull_event(filter, timeout)   wait for an event
 
-    See peripheral for attachment names and events.
+    See peripheral for attachment names and events. ComputerCraft's
+    peripherals work the same way; they need the CC:Tweaked mod installed.
 
 SENSORS
       find() find_all()          Wired Sensor Modules

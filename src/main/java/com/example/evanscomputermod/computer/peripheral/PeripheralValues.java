@@ -29,7 +29,8 @@ import java.util.Optional;
  *   6 LIST   count:u32 value[count]
  *   7 MAP    count:u32 (key:value val:value)[count]
  *   8 BYTES  len:u32 u8[len]
- * result = status:u8 value      status 0 = ok, 1 = error (value is a STR message)
+ * result = status:u8 value      status 0 = ok, 1 = error (value is a STR message),
+ *                               2 = ok with several values (value is their LIST)
  * </pre>
  *
  * Java to wire: {@code null}, Boolean, Byte/Short/Integer (I32), Long (I64),
@@ -42,7 +43,7 @@ import java.util.Optional;
 public final class PeripheralValues {
 
     public static final byte NIL = 0, STR = 1, I32 = 2, I64 = 3, F64 = 4, BOOL = 5, LIST = 6, MAP = 7, BYTES = 8;
-    public static final byte STATUS_OK = 0, STATUS_ERROR = 1;
+    public static final byte STATUS_OK = 0, STATUS_ERROR = 1, STATUS_MANY = 2;
 
     private static final int MAX_DEPTH = 32;
     private static final int MAX_ELEMENTS = 1 << 20;
@@ -60,6 +61,11 @@ public final class PeripheralValues {
 
     public static byte[] ok(@Nullable Object value) {
         Writer w = new Writer();
+        if (value instanceof com.example.evanscomputermod.api.peripheral.PeripheralResults many) {
+            w.out.write(STATUS_MANY);
+            w.value(many.values(), 0);
+            return w.out.toByteArray();
+        }
         w.out.write(STATUS_OK);
         w.value(value, 0);
         return w.out.toByteArray();

@@ -78,6 +78,7 @@ def _wait_event(filter, ms):
 
 _m = type(sys)("_peripheral")
 _m.list = _list
+_m.types = lambda: [(n, [t]) for n, t in _list()]
 _m.methods = _methods_of
 _m.call = _call
 _m.wait_event = _wait_event

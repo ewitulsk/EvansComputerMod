@@ -36,6 +36,7 @@ param(
     [switch]$NoStage,               # skip rebuilding/staging the WASM
     [switch]$NoCreate,              # 1.21.1 GameTests: don't load Create
     [switch]$Aeronautics,           # 1.21.1 GameTests: also load Create Aeronautics (libs/optional/create-aeronautics-bundled-*.jar)
+    [string]$Cc = '',               # 1.21.1 GameTests: also load this CC:Tweaked release (1.113.0, 1.120.0 or 1.123.0), for ecm_cc
     [string]$VoiceMod = '',         # 1.21.1: also load a voice chat mod, svc or plasmo (libs/optional/voicechat-neoforge-1.21.1-*.jar / plasmovoice-neoforge-1.21.1-*.jar)
     [switch]$ClientChecks,         # isolated normal-world server + hidden real client
     [ValidateSet('normal','flat')]
@@ -186,6 +187,15 @@ if ($GameTests.Count -gt 0) {
         Copy-Item (Join-Path $root "libs\sable-neoforge-1.21.1-*.jar") $mods
         if (-not $NoCreate) { Copy-Item (Join-Path $root "libs\create-1.21.1-*.jar") $mods }
         if ($VoiceMod) { Copy-Item (Get-VoiceModJar) $mods }
+        if ($Cc) {
+            $ccJar = Join-Path $root "libs\cc\cc-tweaked-1.21.1-forge-$Cc.jar"
+            if (-not (Test-Path $ccJar)) {
+                $env:CC_TESTS = '1'
+                & "$env:ProgramFiles\Git\bin\bash.exe" scripts/fetch-libs.sh
+                if (-not (Test-Path $ccJar)) { throw "-Cc $Cc : no $ccJar (scripts/fetch-libs.sh knows the tested releases)" }
+            }
+            Copy-Item $ccJar $mods
+        }
         if ($Aeronautics) {
             # Create Aeronautics (bundles Simulated + Offroad; needs Create and Sable 2.x).
             # Not fetched automatically: copy create-aeronautics-bundled-1.21.1-*.jar into libs/optional.
@@ -221,6 +231,8 @@ if ($GameTests.Count -gt 0) {
     $cmd = ".\gradlew.bat :$McVersion`:runGameTestServer -PgameTestNamespaces=$ns -PtestRunDir=$runDir --console=plain"
     $only = (Split-List $GameTestOnly) -join ","
     if ($only) { $cmd += " -PgameTestOnly=$only" }
+    # CC:Tweaked 1.123.0 needs a newer NeoForge than the one we build against.
+    if ($Cc -and [version]$Cc -ge [version]'1.123.0') { $cmd += " -PneoVersion=21.1.268" }
     $log = Join-Path $out "gametest.log"
     $code = Run-Logged $cmd $log
     $text = Get-Content $log -Raw

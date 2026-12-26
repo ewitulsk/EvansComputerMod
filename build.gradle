@@ -32,7 +32,8 @@ def versionProps = [
         minecraftRange: '[1.21.1,1.22)',
         // Sable 2.0.5 (1.21.1 only) requires NeoForge >= 21.1.228; dev runs and
         // GameTests load it, so build against at least that.
-        neo           : '21.1.228',
+        // -PneoVersion: GameTests with a mod that needs a newer one (Test.ps1 -Cc 1.123.0).
+        neo           : providers.gradleProperty('neoVersion').getOrElse('21.1.228'),
         neoRange      : '[21.1,)',
         java          : 21,
         // pack_format 48 covers MC 1.21–1.21.1. Earlier values (e.g. 34
@@ -340,11 +341,13 @@ dependencies {
     // ModList reports "create" (see compat/create/).
     if (stonecutter.current.version == '1.21.1') {
         def libs = rootProject.file('libs')
+        def ccApi = '1.113.0'
         // Checked when compiling, not at configuration: a 26.1-only run
         // (e.g. CI's :26.1:test) also configures this project.
         tasks.named('compileJava').configure {
             doFirst {
-                ['sable-neoforge-1.21.1-2.0.5.jar', 'create-1.21.1-6.0.10.jar'].each { name ->
+                ['sable-neoforge-1.21.1-2.0.5.jar', 'create-1.21.1-6.0.10.jar',
+                 "cc/cc-tweaked-1.21.1-core-api-${ccApi}.jar"].each { name ->
                     if (!new File(libs, name).exists()) {
                         throw new GradleException("libs/${name} is missing. Run: bash scripts/fetch-libs.sh")
                     }
@@ -353,6 +356,9 @@ dependencies {
         }
         compileOnly files("${libs}/sable-neoforge-1.21.1-2.0.5.jar", "${libs}/create-1.21.1-6.0.10.jar")
         compileOnly fileTree(dir: "${libs}/compile", include: ['*.jar'])
+        // CC:Tweaked, optional at runtime (compat/computercraft). Only its public API, and that of
+        // its oldest release for 1.21.1: every release since has kept it, so one bridge fits all.
+        compileOnly files(['forge', 'common', 'core'].collect { "${libs}/cc/cc-tweaked-1.21.1-${it}-api-${ccApi}.jar" })
         // Simple Voice Chat and Plasmo Voice: when either is installed, the microphone comes from
         // it (voice/client/compat), so the mic is never opened twice. Only their API classes are
         // compiled against; the bridge classes load only when the mod is present.

@@ -32,6 +32,8 @@ MODULES
                    sleep, upload (terminal is the same module)
       net          interfaces, routes, DNS, ping, TCP, HTTP
       peripheral   attached blocks and bay modules
+      cc.monitor   ComputerCraft's Monitor; also cc.speaker, cc.modem,
+                   cc.drive, cc.printer (need the CC:Tweaked mod)
       sensors      lidars on a Wired Sensor Module
       controller   Wireless Xbox Controllers
       audio        a Speaker's sound (tones, notes, PCM)

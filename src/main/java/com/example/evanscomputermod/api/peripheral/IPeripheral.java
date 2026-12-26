@@ -31,6 +31,14 @@ public interface IPeripheral {
     /** Type name programs search for with {@code peripheral.find(type)}, e.g. {@code "redstone_link"}. */
     String getType();
 
+    /**
+     * Further types this peripheral also is (traits), besides {@link #getType()}:
+     * {@code peripheral.find} and {@code has_type} match these too.
+     */
+    default Set<String> getAdditionalTypes() {
+        return Set.of();
+    }
+
     /** Names of the methods programs may call. */
     Set<String> getMethodNames();
 
@@ -39,12 +47,22 @@ public interface IPeripheral {
      * {@link Boolean}, {@link Long} / {@link Integer}, {@link Double},
      * {@link String}, {@code byte[]}, {@link java.util.List} and
      * {@link java.util.Map}. The return value is encoded back the same way
-     * (see {@code PeripheralValues} for the full mapping).
+     * (see {@code PeripheralValues} for the full mapping); a
+     * {@link PeripheralResults} returns several values.
      *
      * @throws PeripheralException to raise a {@code PeripheralError} in the program
      */
     @Nullable
     Object callMethod(IComputerAccess computer, String method, Object[] arguments) throws PeripheralException;
+
+    /**
+     * What the methods take and return, for the Visual Programmer's blocks and
+     * for {@code periphgen draft}; null if this peripheral can't say.
+     */
+    @Nullable
+    default java.util.Collection<PeripheralMethods.Info> describeMethods() {
+        return null;
+    }
 
     /** Whether {@code method} must run on the server thread (the default). */
     default boolean runsOnMainThread(String method) {

@@ -1,0 +1,52 @@
+NAME
+    periphgen - write a typed API for a peripheral
+
+SYNOPSIS
+    periphgen draft NAME [FILE]
+    periphgen python|lua|rust DEFINITION [FILE]
+
+DESCRIPTION
+    You don't need this to use a peripheral: peripheral.find and
+    peripheral.call work with all of them (see peripheral). periphgen
+    makes a class for one kind of peripheral, with named methods.
+
+    draft writes a definition file for the peripheral attached as NAME.
+    Edit it: give the arguments names and correct the types. Then python,
+    lua or rust writes the class from it.
+
+    Without FILE the text is shown on the screen.
+
+DEFINITION
+      class = "Lamp"
+      types = ["lamp"]
+      requires = ["setBrightness"]
+
+      [[method]]
+      name = "setBrightness"
+      args = ["level: int", "fade: float?"]
+      doc = "Level 0 to 15."
+
+      [[event]]
+      name = "lamp_broken"
+      as = "wait_broken"
+
+    types are the peripheral types the class is for, requires the methods
+    one must have. setBrightness becomes set_brightness. Argument and
+    result types are int, float, bool, str, bytes, list, map and any,
+    with a ? for optional; returns = "int", or a list for several.
+
+EXAMPLES
+      periphgen draft left lamp.toml
+      periphgen python lamp.toml lib/lamp.py
+
+    Then, in Python:
+
+      from lib.lamp import Lamp
+      Lamp.find().set_brightness(15)
+
+NOTES
+    The cc library that comes with Python and Lua was made this way, for
+    ComputerCraft's peripherals. Those need the CC:Tweaked mod installed.
+
+SEE ALSO
+    peripheral, peripherals, python, lua

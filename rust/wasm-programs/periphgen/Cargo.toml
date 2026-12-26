@@ -1,0 +1,13 @@
+[package]
+name = "periphgen"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "periphgen"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+ecm-host-abi = { workspace = true }
+ecm-periphgen = { path = "../../crates/ecm-periphgen" }

@@ -876,6 +876,7 @@ impl PythonRepl {
                 "_peripheral".to_owned(),
                 Box::new(peripheral_module::peripheral_native::make_module),
             );
+            vm.add_native_module("_libraries".to_owned(), Box::new(ecm_python::libraries::make_native_module));
             vm.add_native_module(
                 "_radio".to_owned(),
                 Box::new(ecm_python::radio_module::make_native_module),
