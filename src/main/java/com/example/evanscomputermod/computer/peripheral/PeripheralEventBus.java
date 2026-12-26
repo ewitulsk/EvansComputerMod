@@ -21,7 +21,7 @@ public final class PeripheralEventBus {
 
     public static final int QUEUE_CAPACITY = 256;
 
-    /** An event as delivered: its name and the encoded LIST {@code [name, attachment, *args]}. */
+    /** An event as delivered: its name and the encoded LIST {@code [name, *args]} ({@code args} starts with the attachment, except for raw events). */
     public record Event(String name, byte[] encoded) {}
 
     public static final class Subscriber {
@@ -63,10 +63,20 @@ public final class PeripheralEventBus {
 
     /** Queue {@code (event, attachment, *args)} for every subscriber. Any thread. */
     public void post(String event, String attachment, Object... args) {
+        Object[] all = new Object[args.length + 1];
+        all[0] = attachment;
+        System.arraycopy(args, 0, all, 1, args.length);
+        postRaw(event, attachment, all);
+    }
+
+    /**
+     * Queue {@code (event, *args)} as it is. {@code attachment} is the
+     * peripheral it comes from: only who may use that one sees the event.
+     */
+    public void postRaw(String event, String attachment, Object... args) {
         if (subscribers.isEmpty()) return;
-        List<Object> payload = new ArrayList<>(args.length + 2);
+        List<Object> payload = new ArrayList<>(args.length + 1);
         payload.add(event);
-        payload.add(attachment);
         java.util.Collections.addAll(payload, args);
         Event e = new Event(event, PeripheralValues.encode(payload));
         for (Subscriber s : subscribers) {

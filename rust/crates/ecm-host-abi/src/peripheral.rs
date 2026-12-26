@@ -12,7 +12,8 @@
 //!   0 Nil   | 1 Str  len:u32 utf8 | 2 I32 i32 | 3 I64 i64 | 4 F64 f64
 //!   5 Bool u8 | 6 List count:u32 value* | 7 Map count:u32 (key value)*
 //!   8 Bytes len:u32 u8*
-//! frame  = status:u8 value      0 = ok, 1 = error (value is a Str message)
+//! frame  = status:u8 value      0 = ok, 1 = error (value is a Str message),
+//!                               2 = ok with several values (their List)
 //! ```
 //!
 //! Every host call returns the frame length. If it exceeds the buffer the
@@ -23,6 +24,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+#[cfg(target_arch = "wasm32")]
 extern "C" {
     fn periph_list(buf: i32, cap: i32) -> i32;
     fn periph_methods(name: i32, name_len: i32, buf: i32, cap: i32) -> i32;
@@ -39,6 +41,30 @@ extern "C" {
     fn periph_wait_event(filter: i32, filter_len: i32, timeout_ms: i32, buf: i32, cap: i32) -> i32;
     fn periph_take_pending(buf: i32, cap: i32) -> i32;
 }
+
+/// Outside a computer (`cargo test` of programs and typed APIs): every call is
+/// [`Error::Unavailable`].
+#[cfg(not(target_arch = "wasm32"))]
+mod outside {
+    pub unsafe fn periph_list(_: i32, _: i32) -> i32 {
+        -1
+    }
+    pub unsafe fn periph_methods(_: i32, _: i32, _: i32, _: i32) -> i32 {
+        -1
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub unsafe fn periph_call(_: i32, _: i32, _: i32, _: i32, _: i32, _: i32, _: i32, _: i32) -> i32 {
+        -1
+    }
+    pub unsafe fn periph_wait_event(_: i32, _: i32, _: i32, _: i32, _: i32) -> i32 {
+        -1
+    }
+    pub unsafe fn periph_take_pending(_: i32, _: i32) -> i32 {
+        -1
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+use outside::*;
 
 const TAG_NIL: u8 = 0;
 const TAG_STR: u8 = 1;
@@ -66,6 +92,34 @@ pub enum Value {
     Map(Vec<(Value, Value)>),
 }
 
+/// What a method returned.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// One value ([`Value::Nil`] for a method that returns nothing).
+    One(Value),
+    /// Several, like Lua's multiple results (a monitor's `getSize`).
+    Many(Vec<Value>),
+}
+
+impl Reply {
+    /// The values: none for a lone `Nil`.
+    pub fn into_values(self) -> Vec<Value> {
+        match self {
+            Reply::One(Value::Nil) => Vec::new(),
+            Reply::One(v) => vec![v],
+            Reply::Many(values) => values,
+        }
+    }
+
+    /// The value, with several as one [`Value::List`].
+    pub fn into_value(self) -> Value {
+        match self {
+            Reply::One(v) => v,
+            Reply::Many(values) => Value::List(values),
+        }
+    }
+}
+
 /// Error from the peripheral layer: the host's message, or a local failure.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Error {
@@ -76,6 +130,18 @@ pub enum Error {
     /// The host sent bytes that don't decode.
     Malformed(&'static str),
 }
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Error::Peripheral(msg) => f.write_str(msg),
+            Error::Unavailable => f.write_str("peripherals are not available here"),
+            Error::Malformed(what) => write!(f, "bad reply from the computer: {what}"),
+        }
+    }
+}
+
+impl core::error::Error for Error {}
 
 // ----------------------------------------------------------------- encoding
 
@@ -135,12 +201,21 @@ pub fn decode(data: &[u8]) -> Result<Value, Error> {
     Ok(v)
 }
 
-/// Decode a result frame: `Ok(value)` or the peripheral's error message.
+/// Decode a result frame: `Ok(value)` (several as a list) or the peripheral's error message.
 pub fn decode_frame(frame: &[u8]) -> Result<Value, Error> {
+    decode_reply(frame).map(Reply::into_value)
+}
+
+/// Decode a result frame, telling several values from one list.
+pub fn decode_reply(frame: &[u8]) -> Result<Reply, Error> {
     let (&status, body) = frame.split_first().ok_or(Error::Malformed("empty frame"))?;
     let value = decode(body)?;
     match status {
-        0 => Ok(value),
+        0 => Ok(Reply::One(value)),
+        2 => match value {
+            Value::List(values) => Ok(Reply::Many(values)),
+            _ => Err(Error::Malformed("several results are not a list")),
+        },
         1 => match value {
             Value::Str(msg) => Err(Error::Peripheral(msg)),
             _ => Err(Error::Peripheral(String::from("error"))),
@@ -291,6 +366,86 @@ pub fn methods(name: &str) -> Result<(String, Vec<String>), Error> {
     Err(Error::Malformed("methods result is not [type, [names]]"))
 }
 
+fn reserved(name: &str) -> Result<Value, Error> {
+    frame_value(|b, c| unsafe { periph_methods(name.as_ptr() as i32, name.len() as i32, b, c) })
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    let Value::List(items) = v else { return Vec::new() };
+    items.iter().filter_map(|i| if let Value::Str(s) = i { Some(s.clone()) } else { None }).collect()
+}
+
+/// Every attached peripheral with all its types, the main one first: a
+/// ComputerCraft wired modem is a `modem` and also a `peripheral_hub`.
+pub fn types() -> Result<Vec<(String, Vec<String>)>, Error> {
+    let Value::List(items) = reserved("@types")? else {
+        return Err(Error::Malformed("types result is not a list"));
+    };
+    items
+        .iter()
+        .map(|item| match item {
+            Value::List(pair) => match pair.as_slice() {
+                [Value::Str(name), types] => Ok((name.clone(), strings(types))),
+                _ => Err(Error::Malformed("types entry is not [name, types]")),
+            },
+            _ => Err(Error::Malformed("types entry is not [name, types]")),
+        })
+        .collect()
+}
+
+/// Whether the peripheral attached as `name` is a `ty` (any of its types).
+pub fn has_type(name: &str, ty: &str) -> Result<bool, Error> {
+    Ok(types()?.iter().any(|(n, types)| n == name && types.iter().any(|t| t == ty)))
+}
+
+/// Names of every attached peripheral that is a `ty`, in attachment order.
+pub fn find_all(ty: &str) -> Result<Vec<String>, Error> {
+    Ok(types()?.into_iter().filter(|(_, types)| types.iter().any(|t| t == ty)).map(|(n, _)| n).collect())
+}
+
+/// Name of the first attached peripheral that is a `ty`.
+pub fn find(ty: &str) -> Result<Option<String>, Error> {
+    Ok(find_all(ty)?.into_iter().next())
+}
+
+/// A method as its peripheral describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MethodInfo {
+    pub name: String,
+    pub description: String,
+    /// (name, type, optional): types `int`, `float`, `bool`, `str`, `bytes`,
+    /// `list`, `dict` and `any`. A method the peripheral says nothing about
+    /// takes an optional `args` of type `any`.
+    pub params: Vec<(String, String, bool)>,
+    /// Type of the result, or "" for none.
+    pub returns: String,
+}
+
+/// The types and method signatures of the peripheral attached as `name`.
+pub fn describe(name: &str) -> Result<(Vec<String>, Vec<MethodInfo>), Error> {
+    parse_description(&reserved(&alloc::format!("@describe:{name}"))?)
+        .ok_or(Error::Malformed("description is not [types, methods]"))
+}
+
+fn parse_description(v: &Value) -> Option<(Vec<String>, Vec<MethodInfo>)> {
+    let s = |v: &Value| if let Value::Str(s) = v { Some(s.clone()) } else { None };
+    let Value::List(parts) = v else { return None };
+    let [types, Value::List(methods)] = parts.as_slice() else { return None };
+    let mut out = Vec::new();
+    for m in methods {
+        let Value::List(m) = m else { return None };
+        let [name, description, Value::List(params), returns] = m.as_slice() else { return None };
+        let mut ps = Vec::new();
+        for p in params {
+            let Value::List(p) = p else { return None };
+            let [n, t, Value::Bool(optional)] = p.as_slice() else { return None };
+            ps.push((s(n)?, s(t)?, *optional));
+        }
+        out.push(MethodInfo { name: s(name)?, description: s(description)?, params: ps, returns: s(returns)? });
+    }
+    Some((strings(types), out))
+}
+
 /// One method in the peripheral catalog.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatalogMethod {
@@ -343,11 +498,18 @@ fn parse_catalog(v: &Value) -> Option<Vec<CatalogType>> {
     Some(out)
 }
 
-/// Call `method` on the peripheral attached as `name`.
+/// Call `method` on the peripheral attached as `name`. Several results come as
+/// one [`Value::List`]; [`call_reply`] tells them apart. Method names may be
+/// written in snake_case (`set_text_scale` calls `setTextScale`).
 pub fn call(name: &str, method: &str, args: &[Value]) -> Result<Value, Error> {
+    call_reply(name, method, args).map(Reply::into_value)
+}
+
+/// Call `method` on the peripheral attached as `name`.
+pub fn call_reply(name: &str, method: &str, args: &[Value]) -> Result<Reply, Error> {
     let mut encoded = Vec::new();
     encode(&Value::List(args.to_vec()), &mut encoded);
-    frame_value(|b, c| unsafe {
+    let frame = frame_call(|b, c| unsafe {
         periph_call(
             name.as_ptr() as i32,
             name.len() as i32,
@@ -358,12 +520,14 @@ pub fn call(name: &str, method: &str, args: &[Value]) -> Result<Value, Error> {
             b,
             c,
         )
-    })
+    })?;
+    decode_reply(&frame.ok_or(Error::Malformed("empty result"))?)
 }
 
 /// Wait for the next event named `filter` (any if `None`), up to `timeout_ms`
 /// (0 = don't wait, negative = forever). Returns `(event, attachment, *args)`
-/// as a list, or `None` on timeout.
+/// as a list, or `None` on timeout. (Other mods' events have their own layout;
+/// ComputerCraft's also start with the attachment where they have one.)
 pub fn wait_event(filter: Option<&str>, timeout_ms: i32) -> Result<Option<Vec<Value>>, Error> {
     let (fp, fl) = match filter {
         Some(f) => (f.as_ptr() as i32, f.len() as i32),
@@ -413,6 +577,34 @@ mod tests {
         let mut frame = vec![1u8];
         encode(&Value::Str(String::from("no peripheral named 'x'")), &mut frame);
         assert_eq!(decode_frame(&frame), Err(Error::Peripheral(String::from("no peripheral named 'x'"))));
+    }
+
+    #[test]
+    fn several_results_differ_from_one_list() {
+        let size = vec![Value::Int(7), Value::Int(5)];
+        for (status, reply) in [(2u8, Reply::Many(size.clone())), (0, Reply::One(Value::List(size.clone())))] {
+            let mut frame = vec![status];
+            encode(&Value::List(size.clone()), &mut frame);
+            assert_eq!(decode_reply(&frame), Ok(reply));
+            assert_eq!(decode_frame(&frame), Ok(Value::List(size.clone())));
+        }
+        let mut frame = vec![2u8];
+        encode(&Value::Int(1), &mut frame);
+        assert!(decode_reply(&frame).is_err());
+        assert!(Reply::One(Value::Nil).into_values().is_empty());
+    }
+
+    #[test]
+    fn descriptions_parse() {
+        let s = |t: &str| Value::Str(String::from(t));
+        let param = Value::List(vec![s("arg1"), s("float"), Value::Bool(false)]);
+        let method = Value::List(vec![s("setTextScale"), s(""), Value::List(vec![param]), s("")]);
+        let v = Value::List(vec![Value::List(vec![s("monitor")]), Value::List(vec![method])]);
+        let (types, methods) = parse_description(&v).unwrap();
+        assert_eq!(types, ["monitor"]);
+        assert_eq!(methods[0].name, "setTextScale");
+        assert_eq!(methods[0].params, [(String::from("arg1"), String::from("float"), false)]);
+        assert!(parse_description(&Value::Nil).is_none());
     }
 
     #[test]

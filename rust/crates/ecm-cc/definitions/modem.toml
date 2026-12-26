@@ -1,0 +1,38 @@
+class = "Modem"
+types = ["modem"]
+requires = ["open", "transmit", "isWireless"]
+doc = """
+A ComputerCraft modem, wireless or wired. Needs the CC:Tweaked mod.
+What is on a wired modem's network is attached to the computer by itself, under its name there: peripheral.wrap("monitor_0")."""
+
+[[method]]
+name = "open"
+args = ["channel: int"]
+doc = "Listen on a channel, 0 to 65535 (128 at most at once)."
+
+[[method]]
+name = "isOpen"
+args = ["channel: int"]
+returns = "bool"
+
+[[method]]
+name = "close"
+args = ["channel: int"]
+
+[[method]]
+name = "closeAll"
+
+[[method]]
+name = "transmit"
+args = ["channel: int", "reply_channel: int", "message: any"]
+doc = "Send a message to every modem listening on channel."
+
+[[method]]
+name = "isWireless"
+returns = "bool"
+
+[[event]]
+name = "modem_message"
+as = "wait_message"
+args = ["channel: int", "reply_channel: int", "message: any", "distance: float?"]
+doc = "Wait for a message on an open channel. The distance is in blocks, nothing if it came from another dimension."

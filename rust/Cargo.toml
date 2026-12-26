@@ -3,6 +3,9 @@ members = [
     "operating-system/rust",
     "simulator",
     "crates/ecm-host-abi",
+    "crates/ecm-peripheral",
+    "crates/ecm-periphgen",
+    "crates/ecm-cc",
     "crates/ecm-ssh-protocol",
     "crates/ecm-ssh-crypto",
     "crates/ecm-net",
@@ -43,6 +46,8 @@ members = [
     "wasm-programs/grep",
     "wasm-programs/hello",
     "wasm-programs/peripherals",
+    "wasm-programs/periphgen",
+    "wasm-programs/cc_test",
     "wasm-programs/uppercase",
     "wasm-programs/wc",
     "wasm-programs/echo",
@@ -163,6 +168,8 @@ resolver = "2"
 
 [workspace.dependencies]
 ecm-host-abi = { path = "crates/ecm-host-abi" }
+ecm-peripheral = { path = "crates/ecm-peripheral" }
+ecm-cc = { path = "crates/ecm-cc" }
 ecm-ssh-protocol = { path = "crates/ecm-ssh-protocol" }
 ecm-ssh-crypto = { path = "crates/ecm-ssh-crypto" }
 ecm-net = { path = "crates/ecm-net" }

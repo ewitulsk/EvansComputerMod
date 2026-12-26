@@ -1,0 +1,13 @@
+[package]
+name = "cc_test"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "cc_test"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+ecm-cc = { workspace = true }
+ecm-peripheral = { workspace = true }

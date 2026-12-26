@@ -1,0 +1,102 @@
+class = "Monitor"
+types = ["monitor"]
+requires = ["setTextScale", "write", "blit"]
+doc = """
+A ComputerCraft Monitor: text in 16 colours, and touches. Needs the CC:Tweaked mod.
+Columns and rows count from 1. A colour is a power of two: 1 white, 2 orange, 4 magenta, 8 light blue, 16 yellow, 32 lime, 64 pink, 128 grey, 256 light grey, 512 cyan, 1024 purple, 2048 blue, 4096 brown, 8192 green, 16384 red, 32768 black."""
+
+[[method]]
+name = "setTextScale"
+args = ["scale: float"]
+doc = "Set the size of the text, 0.5 to 5 in steps of 0.5. Smaller text means more columns and rows."
+
+[[method]]
+name = "getTextScale"
+returns = "float"
+
+[[method]]
+name = "getSize"
+returns = ["int", "int"]
+doc = "Columns and rows."
+
+[[method]]
+name = "write"
+args = ["text: str"]
+doc = "Write at the cursor and move it along. Text past the edge is cut off."
+
+[[method]]
+name = "blit"
+args = ["text: str", "text_colours: str", "background_colours: str"]
+doc = "Write with a colour per character: one hex digit each (0 white to f black), as many as in text."
+
+[[method]]
+name = "clear"
+doc = "Fill the monitor with the background colour."
+
+[[method]]
+name = "clearLine"
+
+[[method]]
+name = "scroll"
+args = ["lines: int"]
+doc = "Move everything up (down if negative)."
+
+[[method]]
+name = "getCursorPos"
+returns = ["int", "int"]
+doc = "Column and row."
+
+[[method]]
+name = "setCursorPos"
+args = ["x: int", "y: int"]
+
+[[method]]
+name = "getCursorBlink"
+returns = "bool"
+
+[[method]]
+name = "setCursorBlink"
+args = ["blink: bool"]
+
+[[method]]
+name = "getTextColour"
+returns = "int"
+
+[[method]]
+name = "setTextColour"
+args = ["colour: int"]
+
+[[method]]
+name = "getBackgroundColour"
+returns = "int"
+
+[[method]]
+name = "setBackgroundColour"
+args = ["colour: int"]
+
+[[method]]
+name = "isColour"
+returns = "bool"
+doc = "Whether it is an Advanced Monitor: only those have colours and touches."
+
+[[method]]
+name = "getPaletteColour"
+args = ["colour: int"]
+returns = ["float", "float", "float"]
+doc = "Red, green and blue of a colour, each 0 to 1."
+
+[[method]]
+name = "setPaletteColour"
+args = ["colour: int", "red: float", "green: float", "blue: float"]
+doc = "Change what a colour looks like: red, green and blue, each 0 to 1."
+
+[[event]]
+name = "monitor_touch"
+as = "wait_touch"
+args = ["x: int", "y: int"]
+doc = "Wait until a player right-clicks this (Advanced) Monitor."
+
+[[event]]
+name = "monitor_resize"
+as = "wait_resize"
+doc = "Wait until this monitor changes size."

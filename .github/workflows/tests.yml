@@ -36,6 +36,9 @@ jobs:
       - name: Device drivers and the GBA emulator
         run: cargo test --release -p ecm-host-abi -p ecm-audio -p gba -p rustboyadvance-core
 
+      - name: Peripheral APIs, their generator, and the script interpreters
+        run: cargo test -p ecm-peripheral -p ecm-periphgen -p ecm-man -p python -p lua
+
       - name: Build kernel and programs
         run: |
           cargo build --release --target wasm32-unknown-unknown -p terminal-os

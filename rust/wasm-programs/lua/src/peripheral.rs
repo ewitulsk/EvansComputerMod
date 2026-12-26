@@ -4,7 +4,8 @@
 //!
 //!   _peripheral.list()                      → { {name, type}, ... }
 //!   _peripheral.methods(name)               → true, type, {methods} | false, message
-//!   _peripheral.call(name, method, ...)     → true, result | false, message
+//!   _peripheral.types()                     → { {name, {type, ...}}, ... }
+//!   _peripheral.call(name, method, ...)     → true, results... | false, message
 //!   _peripheral.wait_event(filter, ms)      → event, attachment, args... (nil on timeout)
 
 use ecm_host_abi::peripheral::{self as abi, Error, Value};
@@ -102,6 +103,17 @@ pub fn module(lua: &Lua) -> mlua::Result<Table> {
         Ok(out)
     })?)?;
 
+    m.set("types", lua.create_function(|lua, ()| {
+        let out = lua.create_table()?;
+        for (i, (name, types)) in abi::types().map_err(host_error)?.into_iter().enumerate() {
+            let entry = lua.create_table()?;
+            entry.raw_set(1, name)?;
+            entry.raw_set(2, lua.create_sequence_from(types)?)?;
+            out.raw_set(i + 1, entry)?;
+        }
+        Ok(out)
+    })?)?;
+
     m.set("methods", lua.create_function(|lua, name: String| {
         match abi::methods(&name) {
             Ok((ty, names)) => Ok(MultiValue::from_iter([
@@ -118,8 +130,10 @@ pub fn module(lua: &Lua) -> mlua::Result<Table> {
 
     m.set("call", lua.create_function(|lua, (name, method, args): (String, String, Variadic<LuaValue>)| {
         let args = args.iter().map(|a| to_value(a, 0)).collect::<mlua::Result<Vec<_>>>()?;
-        match abi::call(&name, &method, &args) {
-            Ok(v) => Ok(MultiValue::from_iter([LuaValue::Boolean(true), to_lua(lua, v)?])),
+        match abi::call_reply(&name, &method, &args) {
+            Ok(reply) => std::iter::once(Ok(LuaValue::Boolean(true)))
+                .chain(reply.into_values().into_iter().map(|v| to_lua(lua, v)))
+                .collect(),
             Err(Error::Peripheral(msg)) => {
                 Ok(MultiValue::from_iter([LuaValue::Boolean(false), LuaValue::String(lua.create_string(msg)?)]))
             }

@@ -17,7 +17,7 @@ pub const CATEGORIES: &[(&str, &[&str])] = &[
     ("Getting started", &["intro", "shell", "keys", "terminal", "filesystem", "help", "man", "less", "history"]),
     ("Files", &["ls", "cd", "pwd", "cat", "cp", "mv", "rm", "mkdir", "touch", "echo", "grep", "wc", "edit", "vim", "vi", "upload", "git"]),
     ("Programs and jobs", &["ps", "kill", "jobs", "fg", "bg", "set", "sleep", "clear", "exit", "passwd"]),
-    ("Scripting", &["scripting", "python", "lua", "ui", "peripheral", "peripherals", "auth"]),
+    ("Scripting", &["scripting", "python", "lua", "ui", "peripheral", "peripherals", "periphgen", "auth"]),
     ("Desktop and apps", &["gui", "desktop", "terminal-app", "files", "editor", "notes", "settings", "store", "pkg", "picker", "chooser", "visual"]),
     ("ePhone", &["phone-guide", "phone"]),
     ("Networking", &["networking", "ifconfig", "ip", "ping", "traceroute", "dhclient", "dhcpd", "wifi", "iw", "wpa_cli", "wpa_supplicant", "switch", "router", "tcpdump"]),

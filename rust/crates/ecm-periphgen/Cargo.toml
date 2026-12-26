@@ -1,0 +1,13 @@
+[package]
+name = "ecm-periphgen"
+version = "0.1.0"
+edition = "2021"
+description = "Typed peripheral APIs for Rust, Python and Lua from one definition file"
+
+[lib]
+name = "ecm_periphgen"
+doctest = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"

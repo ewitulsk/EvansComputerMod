@@ -1,0 +1,12 @@
+[package]
+name = "ecm-peripheral"
+version = "0.1.0"
+edition = "2021"
+description = "Base for typed peripheral APIs: finding a device and converting its values"
+
+[lib]
+name = "ecm_peripheral"
+doctest = false
+
+[dependencies]
+ecm-host-abi = { workspace = true }

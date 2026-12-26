@@ -33,6 +33,17 @@ pub const MODULES: &[(&str, &str)] = &[
     ("phone", include_str!("lua/phone.lua")),
 ];
 
+/// Libraries that come with the interpreter, the same as Python's (`cc`, written
+/// by `periphgen`): only `require` finds them, after the computer's own files.
+pub const LIBRARIES: &[(&str, &str)] = &[
+    ("cc", include_str!("lua/cc/init.lua")),
+    ("cc.drive", include_str!("lua/cc/drive.lua")),
+    ("cc.modem", include_str!("lua/cc/modem.lua")),
+    ("cc.monitor", include_str!("lua/cc/monitor.lua")),
+    ("cc.printer", include_str!("lua/cc/printer.lua")),
+    ("cc.speaker", include_str!("lua/cc/speaker.lua")),
+];
+
 /// Module loader, `require` of the computer's files, compat names, lazy globals.
 const BOOTSTRAP: &str = include_str!("lua/bootstrap.lua");
 
@@ -87,8 +98,12 @@ pub fn install(lua: &Lua) -> mlua::Result<()> {
     for (name, src) in MODULES {
         sources.set(*name, *src)?;
     }
+    let libraries = lua.create_table()?;
+    for (name, src) in LIBRARIES {
+        libraries.set(*name, *src)?;
+    }
     let boot: mlua::Function = lua.load(BOOTSTRAP).set_name("=bootstrap").into_function()?;
-    boot.call::<()>(sources)
+    boot.call::<()>((sources, libraries))
 }
 
 #[cfg(test)]

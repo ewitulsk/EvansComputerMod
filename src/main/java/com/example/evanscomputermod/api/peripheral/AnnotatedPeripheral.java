@@ -32,6 +32,11 @@ public abstract class AnnotatedPeripheral implements IPeripheral {
     }
 
     @Override
+    public java.util.Collection<PeripheralMethods.Info> describeMethods() {
+        return methods.infos();
+    }
+
+    @Override
     public boolean runsOnMainThread(String method) {
         return methods.isMainThread(method);
     }

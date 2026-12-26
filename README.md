@@ -276,6 +276,22 @@ Breaking the Terminal keeps its cards and modules, with each module's settings, 
 
 Run `peripherals` in the shell to list what's attached, or `peripherals <name>` for a peripheral's methods.
 
+### ComputerCraft peripherals (1.21.1)
+
+Monitors, speakers, disk drives, printers, modems with everything on their wired networks, and the peripherals other mods make for ComputerCraft work with our computers too. **ComputerCraft peripherals need [CC:Tweaked](https://modrinth.com/mod/cc-tweaked) installed (1.113.0 or newer for Minecraft 1.21.1). EvansComputerMod's own peripherals work without it.** Put the block next to a Terminal and call its methods from the [`peripheral` module](#peripheral-module):
+
+```python
+import peripheral
+
+m = peripheral.find("monitor")
+m.setTextScale(0.5)                  # ComputerCraft's names, or m.set_text_scale(0.5)
+width, height = m.getSize()
+m.write("Hello")
+event, name, x, y = peripheral.pull_event("monitor_touch")
+```
+
+Python and Lua also come with classes for them (`from cc.monitor import Monitor`), and `periphgen` writes such classes for any other peripheral. See [docs/CC_PERIPHERALS.md](docs/CC_PERIPHERALS.md) (wired networks, versions, limits) and [docs/PERIPHERAL_APIS.md](docs/PERIPHERAL_APIS.md) (typed APIs in Python, Lua and Rust).
+
 ### Redstone Link (`redstone_link`)
 
 Needs [Create](https://modrinth.com/mod/create) (6.0.10+). The Redstone Link Module and the Redstone Link Interface provide the same peripheral: **64 channels** that talk to Create's Redstone Links, Linked Controllers and other computers.
@@ -839,6 +855,9 @@ peripheral.get_methods("left")      # ['get_channel_count', 'set_channel', ...]
 link = peripheral.wrap("left_bay_1")        # None if nothing is attached there
 link = peripheral.find("redstone_link")     # first of that type, or None
 links = peripheral.find_all("redstone_link")
+s = peripheral.find("speaker", lambda p: "stop" in p.methods())   # the first the function accepts
+peripheral.get_types("left")                # every type it has, the main one first
+peripheral.has_type("left", "speaker")
 link.set_output(0, 15)                      # methods are attributes
 peripheral.call("left_bay_1", "set_output", 0, 15)   # same thing
 
@@ -847,6 +866,8 @@ try:
 except peripheral.PeripheralError as e:
     print(e)                                # channel must be 0-63, got 99
 ```
+
+A method with several results returns a tuple. A name may be written in snake_case for a camelCase method. `peripheral.Typed` is the base for a class of your own around one kind of peripheral ([docs/PERIPHERAL_APIS.md](docs/PERIPHERAL_APIS.md)). ComputerCraft's peripherals work here as well; they need the CC:Tweaked mod (see [ComputerCraft peripherals](#computercraft-peripherals-1211)).
 
 **Events** are tuples `(event, attachment, *args)`:
 
@@ -1237,7 +1258,8 @@ Lua has the same ECM modules as Python, with the same functions (a repository ru
 |--------|------------|
 | `shell` (also `terminal`) | Python's [`terminal` module](#terminal-module): `write`, `println`, `clear`, `set_cursor`, `get_width`, `get_height`, `sleep`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`, `file_size`, `list_files`, `start`, `running`, `output`, `send`, `stop`, `run`, `set_redstone`, `get_redstone`, `get_all_redstone`, sides `shell.DOWN` .. `shell.RIGHT` |
 | `net` | interfaces, routes, DNS, `ping`, `resolve`, TCP (`tcp_connect`, `tcp_listen`, `tcp_accept`, `tcp_send`, `tcp_recv`, `tcp_close`), `http_get`, `http_post` |
-| `peripheral` | `attached`, `names`, `is_present`, `get_type`, `get_methods`, `call`, `wrap`, `find`, `find_all`, `pull_event` (plus `list`, `methods`, `wait_event`) |
+| `peripheral` | `attached`, `names`, `is_present`, `get_type`, `get_types`, `has_type`, `get_methods`, `call`, `wrap`, `find`, `find_all`, `pull_event`, `Typed` (plus `list`, `methods`, `wait_event`) |
+| `cc` (with `require` only) | classes for ComputerCraft's peripherals: `cc.monitor`, `cc.speaker`, `cc.modem`, `cc.drive`, `cc.printer`. They need the CC:Tweaked mod ([docs/CC_PERIPHERALS.md](docs/CC_PERIPHERALS.md)) |
 | `sensors`, `controller`, `audio` | lidars on a Wired Sensor Module, Xbox controllers, the Speaker's `/dev/audio` |
 | `radio` | SDR flowgraphs: sources, blocks, sinks, `Flowgraph`, framed PHY mode |
 | `ui` | GUI apps: `ui.App`, the widgets, `ui.load` for `.ui.json` layouts |

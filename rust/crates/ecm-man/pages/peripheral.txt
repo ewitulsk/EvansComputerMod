@@ -37,6 +37,21 @@ ATTACHING
     wired_sensors, card_reader, controller_receiver, xbox_controller,
     ephone, sim.
 
+COMPUTERCRAFT
+    Monitors, speakers, drives, printers, modems and other mods'
+    peripherals made for ComputerCraft work too, with their own method
+    names (setTextScale, or set_text_scale). They need the CC:Tweaked mod
+    installed (1.113.0 or newer for Minecraft 1.21.1); everything else
+    here works without it.
+
+    What is on a wired network is attached under its name there, such as
+    monitor_0: put a Wired Modem next to the computer and right-click the
+    modem at the other block.
+
+    Python and Lua come with classes for them, the cc library, if you
+    prefer those: from cc.monitor import Monitor. periphgen makes such
+    classes for other peripherals.
+
 FROM A SCRIPT
     The peripheral module (Python and Lua alike):
 
@@ -44,11 +59,17 @@ FROM A SCRIPT
       peripheral.attached()         [(name, type), ...]
       p = peripheral.find("speaker")    first of a type, or None
       peripheral.find_all("antenna")    every one of a type
+      peripheral.find("speaker", test)  the first for which test(p)
+      peripheral.get_types("left")  all its types (some have several)
+      peripheral.has_type("left", "modem")
       p = peripheral.wrap("left")   by attachment name, or None
       p.methods()                   its method names
       p.METHOD(args...)             call a method
       peripheral.call("left", "METHOD", args...)
       peripheral.pull_event(filter, timeout)
+
+    A method with several results returns a tuple in Python and several
+    values in Lua.
 
     A call the peripheral rejects raises peripheral.PeripheralError in
     Python and a Lua error in Lua (catch it with pcall). In Lua,
@@ -77,6 +98,10 @@ EXAMPLES
       link.set_output(0, 15)
       ev = peripheral.pull_event("redstone_link", timeout=5)
 
+      m = peripheral.find("monitor")     (needs CC:Tweaked)
+      m.setTextScale(0.5)
+      w, h = m.getSize()
+
       p = peripheral.find("ephone")
       print(p.battery(), p.state())
 
@@ -84,8 +109,9 @@ NOTES
     Programs typed in a terminal may use every peripheral. An installed
     app must be allowed: radio hardware (sdr, antenna, amplifier, dish,
     microwave_radio, wifi) needs radio, modems need cellular,
-    controllers need controller, anything else peripherals:TYPE. Answer
+    controllers need controller, anything else peripherals:TYPE (in lower
+    case, other characters as _: peripherals:minecraft_chest). Answer
     the app's question, or change it in Settings > Apps.
 
 SEE ALSO
-    peripherals, scripting, python, lua, controllertest, settings
+    peripherals, periphgen, scripting, python, lua, controllertest, settings

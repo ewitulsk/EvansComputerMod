@@ -1,9 +1,9 @@
 //! `peripherals` — list what's attached to this computer.
 //!
 //!   peripherals          attached peripherals (name and type)
-//!   peripherals <name>   one peripheral's methods
+//!   peripherals <name>   one peripheral's methods, with what they take and return
 
-use ecm_host_abi::peripheral::{self, Error};
+use ecm_host_abi::peripheral::{self, Error, MethodInfo};
 
 fn describe(e: Error) -> String {
     match e {
@@ -11,6 +11,14 @@ fn describe(e: Error) -> String {
         Error::Unavailable => "peripherals are not available".to_string(),
         Error::Malformed(what) => format!("bad reply from the computer: {what}"),
     }
+}
+
+/// `set_channel(channel: int, item1: str)`, `get_size() -> any`.
+fn signature(m: &MethodInfo) -> String {
+    let params: Vec<String> =
+        m.params.iter().map(|(name, ty, optional)| format!("{name}: {ty}{}", if *optional { "?" } else { "" })).collect();
+    let returns = if m.returns.is_empty() { String::new() } else { format!(" -> {}", m.returns) };
+    format!("{}({}){returns}", m.name, params.join(", "))
 }
 
 fn main() {
@@ -34,11 +42,11 @@ fn main() {
                 std::process::exit(1);
             }
         },
-        [name] => match peripheral::methods(name) {
-            Ok((ty, methods)) => {
-                println!("{name} ({ty})");
+        [name] => match peripheral::describe(name) {
+            Ok((types, methods)) => {
+                println!("{name} ({})", types.join(", "));
                 for m in methods {
-                    println!("  {m}");
+                    println!("  {}", signature(&m));
                 }
             }
             Err(e) => {

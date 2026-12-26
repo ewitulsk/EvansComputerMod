@@ -1,0 +1,32 @@
+class = "Speaker"
+types = ["speaker"]
+requires = ["playNote", "playSound"]
+doc = """
+A ComputerCraft Speaker: note block notes and Minecraft sounds. Needs the CC:Tweaked mod.
+(EvansComputerMod's own Speaker is also a 'speaker'; this class leaves it out. For that one use the audio module.)"""
+
+[[method]]
+name = "playNote"
+args = ["instrument: str", "volume: float?", "pitch: float?"]
+returns = "bool"
+doc = "Play a note block note, such as harp or bell. Volume 0 to 3 (1 if left out), pitch 0 to 24 (12 if left out). False if the speaker can't play another note this tick."
+
+[[method]]
+name = "playSound"
+args = ["sound: str", "volume: float?", "pitch: float?"]
+returns = "bool"
+doc = "Play a Minecraft sound, such as minecraft:block.bell.use. Volume 0 to 3, speed 0.5 to 2 (both 1 if left out). False if the speaker is busy."
+
+[[method]]
+name = "playAudio"
+args = ["samples: list", "volume: float?"]
+returns = "bool"
+doc = "Play up to 131072 samples (-128 to 127) at 48 kHz. False if its buffer is full: wait_audio_empty, then try again."
+
+[[method]]
+name = "stop"
+
+[[event]]
+name = "speaker_audio_empty"
+as = "wait_audio_empty"
+doc = "Wait until play_audio takes more samples."
