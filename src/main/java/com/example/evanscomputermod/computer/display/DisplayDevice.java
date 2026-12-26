@@ -96,7 +96,8 @@ public final class DisplayDevice {
     private final long epochNanos = System.nanoTime();
     /** Frames queued with {@code gfx_present_at} (Part C4). */
     private final PresentQueue queue = new PresentQueue();
-    private int hint = HINT_AUTO;
+    /** Written under the monitor, read without it ({@link #hint()}). */
+    private volatile int hint = HINT_AUTO;
 
     /** Refresh-rate policy (server config). */
     public interface RefreshLimits {
@@ -476,7 +477,11 @@ public final class DisplayDevice {
         }
     }
 
-    public synchronized int hint() {
+    /**
+     * Doesn't take the monitor: the sync pass asks while it holds the scanout's, and every frame here takes the two
+     * the other way round (this device, then its scanout).
+     */
+    public int hint() {
         return hint;
     }
 

@@ -759,6 +759,23 @@ terminal.sleep(1.0)    # seconds, supports fractional values
 terminal.sleep(0.25)
 ```
 
+#### Programs
+
+Start any shell command from a script, for example a video on the Screen wall while the script keeps reading a controller.
+
+```python
+clip = terminal.start("video play /home/clip.mp4 --screen")   # returns at once with an id
+terminal.running(clip)              # True until it ends
+terminal.output(clip)               # what it printed since the last call
+terminal.send(clip, "yes\n")        # type at it ("\n" is Enter)
+terminal.stop(clip)                 # kill it and forget it
+
+text = terminal.run("echo hello")   # wait for the end, return what it printed
+terminal.run("ping 10.0.0.2", 5)    # OSError if it still runs after 5 seconds
+```
+
+`start` raises `OSError` when too many programs run at once (8 per computer, SSH logins included). A command that doesn't exist is an ordinary run whose output is the shell's error. Programs a script started end with the script. In Lua, `start` and `run` return `nil, reason` instead of raising.
+
 #### File System
 
 Each terminal has its own persistent storage. Files survive across sessions.
@@ -1218,7 +1235,7 @@ Lua has the same ECM modules as Python, with the same functions (a repository ru
 
 | Module | What it is |
 |--------|------------|
-| `shell` (also `terminal`) | Python's [`terminal` module](#terminal-module): `write`, `println`, `clear`, `set_cursor`, `get_width`, `get_height`, `sleep`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`, `file_size`, `list_files`, `set_redstone`, `get_redstone`, `get_all_redstone`, sides `shell.DOWN` .. `shell.RIGHT` |
+| `shell` (also `terminal`) | Python's [`terminal` module](#terminal-module): `write`, `println`, `clear`, `set_cursor`, `get_width`, `get_height`, `sleep`, `input`, `read_file`, `write_file`, `file_exists`, `delete_file`, `file_size`, `list_files`, `start`, `running`, `output`, `send`, `stop`, `run`, `set_redstone`, `get_redstone`, `get_all_redstone`, sides `shell.DOWN` .. `shell.RIGHT` |
 | `net` | interfaces, routes, DNS, `ping`, `resolve`, TCP (`tcp_connect`, `tcp_listen`, `tcp_accept`, `tcp_send`, `tcp_recv`, `tcp_close`), `http_get`, `http_post` |
 | `peripheral` | `attached`, `names`, `is_present`, `get_type`, `get_methods`, `call`, `wrap`, `find`, `find_all`, `pull_event` (plus `list`, `methods`, `wait_event`) |
 | `sensors`, `controller`, `audio` | lidars on a Wired Sensor Module, Xbox controllers, the Speaker's `/dev/audio` |

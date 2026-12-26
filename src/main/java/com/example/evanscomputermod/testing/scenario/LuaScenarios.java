@@ -55,6 +55,16 @@ import java.util.TreeMap;
  * {@code gui launch lua /lua_counter.lua} and clicks its Add one button
  * twice: the label goes from Count: 0 to Count: 2 (control: Count: 0 before
  * any click).
+ *
+ * <p>{@code shell_programs}: scripts that start other programs, in Python and
+ * in Lua. The player types {@code programs.py}, {@code programs.lua} and the
+ * small {@code programs_ask.lua} in and runs both: {@code shell.run} returns
+ * what {@code echo} printed, {@code shell.start} leaves {@code sleep} running
+ * until {@code shell.stop}, {@code shell.send} answers a program's question,
+ * and ten programs one after another all start (a computer runs eight
+ * sessions at once). Controls: a program over its time limit is stopped and
+ * reported, an unknown command returns the shell's error, and an empty
+ * command does not start.
  */
 public final class LuaScenarios {
     public static final String PROGRAM = "lua_demo.lua";
@@ -70,7 +80,7 @@ public final class LuaScenarios {
     private static final String COUNTER_APP = "lua";
 
     static {
-        for (Scenario s : List.of(basics(), modules(), ui())) ALL.put(s.name, s);
+        for (Scenario s : List.of(basics(), modules(), ui(), programs())) ALL.put(s.name, s);
     }
 
     private LuaScenarios() {
@@ -180,6 +190,35 @@ public final class LuaScenarios {
                 .await(r -> GuiScenarios.shows(r, COUNTER_APP, "Count: 2"), "the label says Count: 2", 10_000)
                 .timeLimit(120_000)
                 .build();
+    }
+
+    private static Scenario programs() {
+        var b = Scenario.builder("shell_programs",
+                        "A script starts other programs: shell.start, running, output, send, stop, run in Python and Lua")
+                .host("pc", PC, "-")
+                .asPlayer()
+                .note("Type the scripts in (programs.py, programs.lua, programs_ask.lua, from Python)");
+        typeBundled(b, Map.of("/programs.py", "programs.py", "/programs.lua", "programs.lua",
+                "/programs_ask.lua", "programs_ask.lua"));
+        // What an error looks like, and how each language shows the results.
+        programsRun(b, "python programs.py", "^(?:Traceback|\\w*Error)", "True", "False",
+                "^EMPTY start: no command$");
+        programsRun(b, "lua programs.lua", "^lua: ", "true", "false", "^EMPTY nil$");
+        return b.timeLimit(120_000).build();
+    }
+
+    private static void programsRun(Scenario.Builder b, String command, String error, String yes, String no, String empty) {
+        b.note("Run it: " + command)
+                .send("pc", command)
+                .expect("pc", "^RUN hello$", "shell.run returns what echo printed", error)
+                .expect("pc", "^RUNNING " + yes + "$", "shell.start: sleep runs while the script goes on", error)
+                .expect("pc", "^STOP " + yes + " " + no + " " + no + "$", "shell.stop ends it, once", error)
+                .expect("pc", "^ASK hi Ann$", "shell.send answers the other program's question", error)
+                .expect("pc", "^TEN ok$", "ten programs one after another", error)
+                .expect("pc", "^SLOW .*sleep 30000: still running after 0\\.5 s, stopped$", "control: a time limit stops a slow program", error)
+                .expect("pc", "^MISSING " + yes + "$", "control: an unknown command returns the shell's error", error)
+                .expect("pc", empty, "control: an empty command doesn't start", error)
+                .expect("pc", PlayerKit.PROMPT, "the script ends");
     }
 
     /** {@link PlayerKit#typeFiles} with Lua files bundled in the mod (computer path -> resource name). */

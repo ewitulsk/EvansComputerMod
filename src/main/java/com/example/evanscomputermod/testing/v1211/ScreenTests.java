@@ -281,6 +281,56 @@ public final class ScreenTests {
     }
 
     /** Each step runs every tick until it returns true. */
+    /**
+     * A structure placed twice holds two Terminals with one computer id; the
+     * second takes over the running computer. Breaking the first used to shut
+     * that computer down under the second. Control: breaking the Terminal that
+     * has it does stop it.
+     */
+    @GameTest(template = STRUCTURE, timeoutTicks = TestDriver.BACKSTOP_TICKS, batch = NS + ".copy")
+    public static void copy_keeps_running_without_its_original(GameTestHelper h) {
+        BlockPos second = TERMINAL.south(4);
+        long[] at = new long[1];
+        var host = new com.example.evanscomputermod.computer.ComputerHost[1];
+        run(h, "copy_keeps_running_without_its_original", List.of(
+                () -> {
+                    var block = ModBlocks.TERMINAL_BLOCK.get().defaultBlockState().setValue(TerminalBlock.FACING, Direction.NORTH);
+                    h.setBlock(TERMINAL, block);
+                    h.setBlock(second, block);
+                    return true;
+                },
+                () -> {
+                    if (terminal(h) == null) return false;
+                    terminal(h).initializeWasm();
+                    return true;
+                },
+                () -> screen(h).contains("Welcome to Terminal OS"),
+                () -> {
+                    TerminalBlockEntity copy = h.getBlockEntity(second);
+                    copy.setComputerId(terminal(h).getComputerId());
+                    copy.initializeWasm();
+                    check(copy.getComputer() == terminal(h).getComputer(), "the copy started a computer of its own");
+                    host[0] = com.example.evanscomputermod.computer.ComputerHost.get(h.getLevel().getServer(), copy.getComputerId());
+                    h.setBlock(TERMINAL, Blocks.AIR.defaultBlockState());
+                    at[0] = System.currentTimeMillis();
+                    return true;
+                },
+                () -> System.currentTimeMillis() - at[0] > 500,
+                () -> {
+                    TerminalBlockEntity copy = h.getBlockEntity(second);
+                    check(copy.getComputer() != null && host[0].instance() == copy.getComputer(), "the computer was dropped");
+                    copy.onStringInput("mkdir /still_running\n");
+                    return true;
+                },
+                () -> Files.isDirectory(com.example.evanscomputermod.computer.ComputerStorage
+                        .path((TerminalBlockEntity) h.getBlockEntity(second)).resolve("still_running")),
+                () -> {
+                    h.setBlock(second, Blocks.AIR.defaultBlockState());
+                    return true;
+                },
+                () -> host[0].instance() == null));
+    }
+
     private static void run(GameTestHelper h, String name, List<BooleanSupplier> steps) {
         int[] step = {0};
         long[] started = {0};

@@ -28,6 +28,7 @@ members = [
     "crates/ecm-ui",
     "crates/ecm-vte",
     "crates/ecm-lineedit",
+    "crates/ecm-programs",
     "crates/ecm-man",
     "crates/ecm-apps",
     "crates/ecm-apps-ui",
@@ -183,6 +184,7 @@ ecm-ui-proto = { path = "crates/ecm-ui-proto" }
 ecm-ui = { path = "crates/ecm-ui" }
 ecm-vte = { path = "crates/ecm-vte" }
 ecm-lineedit = { path = "crates/ecm-lineedit" }
+ecm-programs = { path = "crates/ecm-programs" }
 ecm-man = { path = "crates/ecm-man" }
 ecm-apps = { path = "crates/ecm-apps" }
 ecm-web = { path = "crates/ecm-web" }
