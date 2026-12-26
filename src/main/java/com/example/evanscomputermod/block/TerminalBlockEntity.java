@@ -1380,6 +1380,14 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
      * Used by both setRemoved() (block broken) and onChunkUnloaded().
      */
     private void shutdownComputer() {
+        if (computer != null && runsInAnotherTerminal()) {
+            // Not ours to stop any more: only let go of it.
+            ComputerRegistry.unregister(computerId, this);
+            computer = null;
+            wasmInitialized = false;
+            wasmLoading = false;
+            return;
+        }
         if(getServer()!=null) com.example.evanscomputermod.computer.ComputerHost.get(getServer(),computerId).forget();
         ComputerRegistry.unregister(computerId, this);
 
@@ -1464,6 +1472,13 @@ public class TerminalBlockEntity extends BlockEntity implements MenuProvider, IC
         // Gracefully stop the computer but keep wasRunning true (already saved to NBT)
         // so it auto-starts when the chunk reloads.
         shutdownComputer();
+    }
+
+    /** A copy of this Terminal with the same computer id (a structure placed again) has taken over the running computer. */
+    private boolean runsInAnotherTerminal() {
+        return getServer() != null
+                && com.example.evanscomputermod.computer.ComputerHost.get(getServer(), computerId).attachment() instanceof TerminalBlockEntity other
+                && other != this && !other.isRemoved() && other.computer == computer;
     }
 
     private boolean hasAlwaysOnModule() {
