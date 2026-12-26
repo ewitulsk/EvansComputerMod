@@ -250,4 +250,29 @@ class DisplayDeviceTest {
         dev.blit(1, 0, 0, 1, 1, new byte[]{1}, TerminalDisplay.PIXEL_FORMAT_INDEXED8);
         assertEquals(1, scanout.getScanoutBytes() - before, "palette was scanned out with setPalette");
     }
+
+    /**
+     * The display pump reads the hint while it holds the scanout's monitor; a program's frame takes the device's
+     * monitor and then the scanout's. If the hint needed the device's monitor too, the two would deadlock and the
+     * whole computer would freeze in the middle of a video.
+     */
+    @Test
+    void theSyncPassReadsTheHintWhileAProgramScansOut() throws Exception {
+        dev.init(1, 16, 8, TerminalDisplay.PIXEL_FORMAT_INDEXED8, 0);
+        Thread program = new Thread(() -> dev.blit(1, 0, 0, 1, 1, new byte[]{3}, TerminalDisplay.PIXEL_FORMAT_INDEXED8), "program");
+        Thread pump = new Thread(() -> {
+            synchronized (scanout) {
+                program.start();
+                while (program.getState() != Thread.State.BLOCKED) Thread.onSpinWait();
+                dev.hint();
+            }
+        }, "pump");
+        program.setDaemon(true);
+        pump.setDaemon(true);
+        pump.start();
+        pump.join(5_000);
+        assertFalse(pump.isAlive(), "the pump and the program wait for each other");
+        program.join(5_000);
+        assertFalse(program.isAlive(), "the program's frame is shown");
+    }
 }
