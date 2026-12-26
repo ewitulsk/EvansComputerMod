@@ -321,7 +321,7 @@ public class UiCompositorTest {
     }
 
     @Test
-    void opacityZeroRectIsSkippedByHitTest() throws Exception {
+    void opacityZeroGroupIsSkippedByHitTest() throws Exception {
         Compositor c = comp(UiLimits.defaults());
         UiConnection shell = open(c, 10, UiProto.Role.SHELL);
         UiConnection app = mappedApp(c, shell, 11, 1, 0, 0, 100, 100);
@@ -329,41 +329,49 @@ public class UiCompositorTest {
                 new UiProto.TreeOps(1, List.of(
                         new UiProto.TreeOp.Create(2, 0, UiCodec.APPEND, UiProto.NodeKind.RECT, List.of(
                                 new UiProto.Prop.X(0), new UiProto.Prop.Y(0), new UiProto.Prop.W(100), new UiProto.Prop.H(100),
-                                new UiProto.Prop.Fill(0x222222FF), new UiProto.Prop.HitId(3))),
-                        new UiProto.TreeOp.Create(3, 0, UiCodec.APPEND, UiProto.NodeKind.RECT, List.of(
+                                new UiProto.Prop.HitId(3), new UiProto.Prop.Fill(0x222222FF))),
+                        // Only groups have an opacity (UI_PROTOCOL.md §5): one that takes hits itself, with a rect that does.
+                        new UiProto.TreeOp.Create(3, 0, UiCodec.APPEND, UiProto.NodeKind.GROUP, List.of(
                                 new UiProto.Prop.X(0), new UiProto.Prop.Y(0), new UiProto.Prop.W(100), new UiProto.Prop.H(100),
-                                new UiProto.Prop.Fill(0xFF0000FF), new UiProto.Prop.Opacity(0), new UiProto.Prop.HitId(7)))
+                                new UiProto.Prop.Opacity(0), new UiProto.Prop.HitId(7))),
+                        new UiProto.TreeOp.Create(4, 3, UiCodec.APPEND, UiProto.NodeKind.RECT, List.of(
+                                new UiProto.Prop.X(0), new UiProto.Prop.Y(0), new UiProto.Prop.W(50), new UiProto.Prop.H(50),
+                                new UiProto.Prop.HitId(8), new UiProto.Prop.Fill(0xFF0000FF)))
                 )),
                 new UiProto.Commit(1)));
         c.tick();
-        got(app, UiProto.Pointer.class); // drain
+        assertEquals(List.of(), got(app, UiProto.Error.class), "the tree is valid"); // drains the queue too
         c.pointer(UiProto.PointerKind.MOVE, 20, 20, 0, UiProto.Button.NONE, 0);
         List<UiProto.Pointer> ptrs = got(app, UiProto.Pointer.class);
         assertFalse(ptrs.isEmpty());
-        assertEquals(3, ptrs.get(ptrs.size() - 1).hitId(), "opacity-0 overlay must not intercept hit testing");
+        assertEquals(3, ptrs.get(ptrs.size() - 1).hitId(), "a rect in an opacity-0 group must not intercept hit testing");
+        c.pointer(UiProto.PointerKind.MOVE, 80, 80, 0, UiProto.Button.NONE, 0);
+        ptrs = got(app, UiProto.Pointer.class);
+        assertFalse(ptrs.isEmpty());
+        assertEquals(3, ptrs.get(ptrs.size() - 1).hitId(), "nor may the group itself");
     }
 
     @Test
     void pixelSurfaceResizeAccountsMemoryExactly() throws Exception {
-        Compositor c = comp(UiLimits.defaults().withResourceBytes(4096));
+        Compositor c = comp(UiLimits.defaults().withResourceBytes(8192));
         UiConnection shell = open(c, 10, UiProto.Role.SHELL);
         UiConnection app = open(c, 11, UiProto.Role.APP);
-        // 10x10 RGBA = 400 bytes
+        // A pixel counts twice, as sent and as shown: 4 + 4 bytes for RGBA. 10x10 = 800 bytes
         app.send(enc(new UiProto.SurfaceCreate(1, UiProto.SurfaceKind.PIXELS, UiProto.SurfaceRole.WINDOW, UiProto.Layer.NONE,
                 0, 0, 0, 10, 10, UiProto.PixelFormat.RGBA8888, 1, "px")));
         c.tick();
         assertFalse(app.isClosed());
-        // Resize to 20x20 = 1600 bytes (still under 4096 cap)
+        // Resize to 20x20 = 3200 bytes (still under the 8192 cap)
         app.send(enc(new UiProto.SurfaceResize(1, 20, 20, UiProto.PixelFormat.RGBA8888, 1)));
         c.tick();
         assertFalse(app.isClosed());
-        // Resize repeatedly to 20x20: must not leak/double-charge past 4096 cap
+        // Resize repeatedly to 20x20: must not leak/double-charge past the 8192 cap
         for (int i = 0; i < 5; i++) {
             app.send(enc(new UiProto.SurfaceResize(1, 20, 20, UiProto.PixelFormat.RGBA8888, 1)));
         }
         c.tick();
         assertFalse(app.isClosed(), "repeated resizes must not double-charge memory quota");
-        // Destroy and re-create 30x30 = 3600 bytes: only fits if previous 1600 bytes were freed
+        // Destroy and re-create 30x30 = 7200 bytes: only fits if the previous 3200 bytes were freed
         app.send(enc(new UiProto.SurfaceDestroy(1)));
         app.send(enc(new UiProto.SurfaceCreate(2, UiProto.SurfaceKind.PIXELS, UiProto.SurfaceRole.WINDOW, UiProto.Layer.NONE,
                 0, 0, 0, 30, 30, UiProto.PixelFormat.RGBA8888, 1, "px2")));
